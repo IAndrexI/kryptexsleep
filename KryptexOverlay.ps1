@@ -789,12 +789,65 @@ public class Win32KryptexBoundV6 {
         Save-Config
     })
 
+    # ---- Max performance while screens are asleep (network adapters are never touched) ----
+    $script:prevPlanFile = Join-Path $script:baseDir "prev-powerplan.txt"
+    $script:maxPerfActive = $false
+
+    function Get-ActivePlanGuid {
+        $o = (& powercfg /getactivescheme 2>$null) -join ' '
+        if ($o -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { return $matches[1] }
+        return $null
+    }
+
+    function Enter-MaxPerformance {
+        if ($script:maxPerfActive) { return }
+        try {
+            $cur = Get-ActivePlanGuid
+            $high = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+            $ultimate = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+            if ($cur -and $cur -ne $high -and $cur -ne $ultimate) { Set-Content -Path $script:prevPlanFile -Value $cur -Force }
+            elseif (-not (Test-Path $script:prevPlanFile) -and $cur) { Set-Content -Path $script:prevPlanFile -Value $cur -Force }
+            & powercfg /setactive $high 2>$null
+            if ((Get-ActivePlanGuid) -ne $high) {
+                & powercfg /duplicatescheme $ultimate 2>$null | Out-Null
+                & powercfg /setactive $ultimate 2>$null
+            }
+            # CPU never throttles down, never parks cores; PCIe (GPU) link power saving off; USB selective suspend off
+            & powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>$null
+            & powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100 2>$null
+            & powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null
+            & powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0 2>$null
+            & powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0 2>$null
+            & powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 2>$null
+            & powercfg /setactive SCHEME_CURRENT 2>$null
+            $script:maxPerfActive = $true
+            Write-Log "Max performance power plan engaged for sleep mode (network adapters untouched)."
+        } catch { Write-Log "Max performance engage failed: $($_.Exception.Message)" }
+    }
+
+    function Exit-MaxPerformance {
+        if (-not $script:maxPerfActive -and -not (Test-Path $script:prevPlanFile)) { return }
+        try {
+            if (Test-Path $script:prevPlanFile) {
+                $prev = (Get-Content $script:prevPlanFile -Raw).Trim()
+                if ($prev) { & powercfg /setactive $prev 2>$null }
+                Remove-Item $script:prevPlanFile -Force -ErrorAction SilentlyContinue
+            }
+            $script:maxPerfActive = $false
+            Write-Log "Previous power plan restored."
+        } catch { Write-Log "Power plan restore failed: $($_.Exception.Message)" }
+    }
+
+    # Recover from a previous crash that left the max performance plan active
+    if (Test-Path $script:prevPlanFile) { Exit-MaxPerformance }
+
     $script:executeScreenOff = {
         param([string]$reason, [bool]$lockWorkstation = $false, [bool]$isForce = $false)
         Write-Log "$reason. Turning screen off (ForceMode=$isForce)."
         $script:isScreenOff = $true
         [Win32KryptexBoundV6]::ScreenSleeping = $true
         [Win32KryptexBoundV6]::ForceSleepMode = $isForce
+        Enter-MaxPerformance
         [Win32KryptexBoundV6]::SetInputIgnorePeriod(5000)
         if ($lockWorkstation) {
             try { [Win32KryptexBoundV6]::LockWorkStation() | Out-Null } catch {}
@@ -845,6 +898,7 @@ public class Win32KryptexBoundV6 {
     })
 
     $script:window.Add_Closed({
+        try { Exit-MaxPerformance } catch {}
         try { [Microsoft.Win32.SystemEvents]::remove_SessionSwitch($script:sessionSwitchHandler) } catch {}
         [Win32KryptexBoundV6]::StopNativeTracker()
         [Win32KryptexBoundV6]::UnregisterHotKey($script:ourHwnd, 1) | Out-Null
@@ -872,6 +926,7 @@ public class Win32KryptexBoundV6 {
                     Write-Log "User input detected ($triggerReason). Resuming display."
                     $script:isScreenOff = $false
                     [Win32KryptexBoundV6]::NotifyDisplayResuming()
+                    Exit-MaxPerformance
                     [Win32KryptexBoundV6]::ForceSleepMode = $false
                     $script:wakeGraceUntilTick = $now + 20000
                 }
