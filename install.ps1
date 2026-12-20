@@ -81,6 +81,23 @@ echo [SUCCESS] Kryptex Companion stopped.
 "@
 Set-Content -Path (Join-Path $targetDir "stop.bat") -Value $stopBat -Encoding ASCII
 
+# Download Fix-HardwareWakeAndKeyboard.ps1 (non-fatal) and create Fix-HardwareWakeAndKeyboard.bat
+$hwFixUrl = $SourceUrl -replace 'KryptexOverlay\.ps1$', 'Fix-HardwareWakeAndKeyboard.ps1'
+$hwFixPath = Join-Path $targetDir "Fix-HardwareWakeAndKeyboard.ps1"
+try {
+    Invoke-WebRequest -Uri $hwFixUrl -OutFile $hwFixPath -UseBasicParsing -ErrorAction Stop
+} catch {
+    $localHwFix = Join-Path $PSScriptRoot "Fix-HardwareWakeAndKeyboard.ps1"
+    if (Test-Path $localHwFix) {
+        Copy-Item -Path $localHwFix -Destination $hwFixPath -Force -ErrorAction SilentlyContinue
+    }
+}
+$hwFixBat = @"
+@echo off
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Fix-HardwareWakeAndKeyboard.ps1"
+"@
+Set-Content -Path (Join-Path $targetDir "Fix-HardwareWakeAndKeyboard.bat") -Value $hwFixBat -Encoding ASCII
+
 # 5. Add to Windows Startup folder
 Write-Host "[4/5] Registering Windows Startup shortcut..." -ForegroundColor Yellow
 $startupFolder = [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup)
@@ -104,4 +121,5 @@ Start-Process -FilePath "wscript.exe" -ArgumentList "`"$targetDir\run-overlay.vb
 
 Write-Host "`n[SUCCESS] Kryptex Companion is installed & active!" -ForegroundColor Green
 Write-Host "Installation path: $targetDir" -ForegroundColor Cyan
+Write-Host "Optional: Run '$targetDir\Fix-HardwareWakeAndKeyboard.bat' as Administrator once to lock Windows S3 wake to keyboard-only and disable USB keyboard power suspension." -ForegroundColor Yellow
 Write-Host "To update anytime in the future, just re-run this exact same command!`n" -ForegroundColor Green

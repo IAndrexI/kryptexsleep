@@ -44,9 +44,12 @@ If you prefer to perform each step manually:
 - Smart Idle and Media Detection:
   - Detects real mouse cursor displacement and physical keyboard activity.
   - Video Playback Guard: Detects active YouTube, browser video, and media player playback via Windows System Media Transport Controls (SMTC) and Core Audio session peak metering to prevent the screen from sleeping while watching videos.
-- Monitor Sleep:
+- Monitor Sleep and Wake:
   - Uses DPMS power management to put monitors into low-power standby while GPUs continue mining at 100% capacity.
-  - Eliminates multi-monitor display flashing via a single directed window procedure call.
+  - Non-blocking single-shot display sleep (`DefWindowProc`) and staged lock-and-sleep transitions eliminate multi-monitor flashing and UI hangs.
+  - Keyboard-Only Wake: Only a physical keypress wakes the displays from sleep (mouse bumps and clicks are ignored while sleeping, and accidental wakes without a keypress automatically re-sleep).
 - Hotkeys and Lock Integration:
-  - Press `Win + Shift + L` or `Ctrl + Alt + L` to immediately turn off screens.
+  - Press `Win + Shift + L` or `Ctrl + Alt + L` to immediately lock and turn off screens.
   - Windows Lock integration: Pressing `Win + L` (or locking via Start Menu) automatically puts all monitors into standby mode.
+- Optional Hardware Wake & USB Keyboard Fix:
+  - Run `Fix-HardwareWakeAndKeyboard.bat` (as Administrator, once, then reboot) to restrict Windows S3 hardware wake to your keyboard only and disable USB Selective Suspend / hub power-off so USB keyboards do not drop out after sleep.

@@ -5,7 +5,8 @@
 # - Automatically hides when a different window is on top, when Kryptex is minimized, or when Kryptex is closed
 # - Auto-switches to interactive WinSta0\Default desktop if launched from an isolated session
 # - DPMS Display standby (monitors sleep, GPUs continue mining at 100% capacity)
-# - Real-idle detection: filtered mouse cursor displacement (> 8px) & physical keystrokes
+# - Real-idle detection: filtered mouse cursor displacement (> 8px) & passive keyboard Raw Input
+# - Keyboard-only wake from sleep (mouse bumps/clicks do not wake display; auto re-sleeps if woken without keypress)
 # - Global hotkeys: [Win + Shift + L] and [Ctrl + Alt + L]
 # - Windows Lock detection: automatically sleeps screens on Win+L (SessionSwitch)
 
@@ -27,7 +28,7 @@ function Write-Log ($msg) {
 }
 
 try {
-    if (-not ([System.Management.Automation.PSTypeName]'Win32KryptexBoundV6').Type) {
+    if (-not ([System.Management.Automation.PSTypeName]'Win32KryptexBoundV7').Type) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
@@ -35,7 +36,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-public class Win32KryptexBoundV6 {
+public class Win32KryptexBoundV7 {
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x; public int y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 
@@ -85,6 +86,44 @@ public class Win32KryptexBoundV6 {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTDEVICE {
+        public ushort usUsagePage;
+        public ushort usUsage;
+        public uint dwFlags;
+        public IntPtr hwndTarget;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTHEADER {
+        public uint dwType;
+        public uint dwSize;
+        public IntPtr hDevice;
+        public IntPtr wParam;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWKEYBOARD {
+        public ushort MakeCode;
+        public ushort Flags;
+        public ushort Reserved;
+        public ushort VKey;
+        public uint Message;
+        public uint ExtraInformation;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid PowerSettingGuid, uint Flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterPowerSettingNotification(IntPtr Handle);
+
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool EnumDesktopWindows(IntPtr hDesktop, EnumWindowsProc enumProc, IntPtr lParam);
@@ -113,31 +152,50 @@ public class Win32KryptexBoundV6 {
         return pi.dwProcessId;
     }
 
+    public static long NowMs() {
+        return (Stopwatch.GetTimestamp() * 1000L) / Stopwatch.Frequency;
+    }
+
     private static int lastX = -1, lastY = -1;
-    private static long lastActivityTick = 0;
-    private static long ignoreInputUntilTick = 0;
+    private static long lastActivityMs = 0;
     public static volatile bool ForceSleepMode = false;
-    private static int accumulatedMouseDisplacement = 0;
+    private static bool[] heldAtSleep = new bool[256];
+    private static long keyIgnoreUntilMs = 0;
+    public static long LastKeyPressMs = 0;
+    public static long LastTurnOffMs = 0;
+    public static volatile int CurrentDisplayState = 1; // 0=Off, 1=On, 2=Dimmed
+    public static readonly Guid GUID_CONSOLE_DISPLAY_STATE = new Guid("6FE69556-704A-47A0-8F24-C28D936FDA47");
+
+    public static IntPtr RegisterInputAndPowerNotifications(IntPtr hwnd) {
+        try {
+            RAWINPUTDEVICE[] rid = new RAWINPUTDEVICE[1];
+            rid[0].usUsagePage = 0x01; // Generic Desktop
+            rid[0].usUsage = 0x06;     // Keyboard
+            rid[0].dwFlags = 0x00000100; // RIDEV_INPUTSINK (passive background WM_INPUT)
+            rid[0].hwndTarget = hwnd;
+            RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        } catch {}
+
+        try {
+            Guid g = GUID_CONSOLE_DISPLAY_STATE;
+            return RegisterPowerSettingNotification(hwnd, ref g, 0);
+        } catch {
+            return IntPtr.Zero;
+        }
+    }
 
     public static void ResetActivity() {
-        lastActivityTick = Environment.TickCount;
+        lastActivityMs = NowMs();
         POINT pt;
         if (GetCursorPos(out pt)) {
             lastX = pt.x;
             lastY = pt.y;
         }
-        accumulatedMouseDisplacement = 0;
     }
 
-    private static bool[] heldAtSleep = new bool[256];
-    private static long keyIgnoreUntilTick = 0;
-
-    public static void SetInputIgnorePeriod(int milliseconds) {
-        ignoreInputUntilTick = Environment.TickCount + milliseconds;
-        // Keys get only a very short grace (400ms) and keys physically held right now
-        // (e.g. Ctrl+Alt+L hotkey) are ignored until released. Any NEW key press wakes instantly.
-        keyIgnoreUntilTick = Environment.TickCount + 400;
-        for (int k = 1; k < 256; k++) {
+    public static void BeginSleepInputGuard(int keyBounceMs) {
+        keyIgnoreUntilMs = NowMs() + keyBounceMs;
+        for (int k = 8; k < 255; k++) {
             heldAtSleep[k] = (GetAsyncKeyState(k) & 0x8000) != 0;
         }
         POINT pt;
@@ -145,117 +203,144 @@ public class Win32KryptexBoundV6 {
             lastX = pt.x;
             lastY = pt.y;
         }
-        accumulatedMouseDisplacement = 0;
     }
 
-    public static bool CheckForUserInput(out string triggerReason) {
-        triggerReason = "";
-        long now = Environment.TickCount;
-        if (lastActivityTick == 0) lastActivityTick = now;
+    public static bool ProcessRawKeyboardInput(IntPtr lParam, out int vkey) {
+        vkey = 0;
+        if (lParam == IntPtr.Zero) return false;
+        uint headerSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
+        uint size = 0;
+        GetRawInputData(lParam, 0x10000003, IntPtr.Zero, ref size, headerSize);
+        if (size == 0 || size > 256) return false;
 
-        // 0. Keyboard: ANY newly pressed key (including Shift/Ctrl/Alt/Win/Caps) wakes the display immediately.
-        for (int k = 8; k <= 255; k++) {
+        IntPtr buf = Marshal.AllocHGlobal((int)size);
+        try {
+            if (GetRawInputData(lParam, 0x10000003, buf, ref size, headerSize) != size) return false;
+            RAWINPUTHEADER hdr = (RAWINPUTHEADER)Marshal.PtrToStructure(buf, typeof(RAWINPUTHEADER));
+            if (hdr.dwType != 1) return false; // RIM_TYPEKEYBOARD
+
+            RAWKEYBOARD kb = (RAWKEYBOARD)Marshal.PtrToStructure(IntPtr.Add(buf, (int)headerSize), typeof(RAWKEYBOARD));
+            vkey = kb.VKey;
+            if (vkey == 0 || vkey == 0xFF) return false;
+
+            bool isKeyUp = (kb.Flags & 0x0001) != 0;
+            if (isKeyUp) {
+                if (vkey < 256) heldAtSleep[vkey] = false;
+                return false;
+            }
+
+            long now = NowMs();
+            lastActivityMs = now;
+            if (vkey < 256 && heldAtSleep[vkey]) return false;
+            if (now < keyIgnoreUntilMs) return false;
+
+            LastKeyPressMs = now;
+            return true;
+        } finally {
+            Marshal.FreeHGlobal(buf);
+        }
+    }
+
+    public static bool ProcessPowerBroadcast(IntPtr wParam, IntPtr lParam, out int displayState) {
+        displayState = CurrentDisplayState;
+        if ((int)wParam != 0x8013 || lParam == IntPtr.Zero) return false; // PBT_POWERSETTINGCHANGE
+        Guid g = (Guid)Marshal.PtrToStructure(lParam, typeof(Guid));
+        if (g != GUID_CONSOLE_DISPLAY_STATE) return false;
+        int dataLen = Marshal.ReadInt32(lParam, 16);
+        if (dataLen < 4) return false;
+        displayState = Marshal.ReadInt32(lParam, 20);
+        CurrentDisplayState = displayState;
+        return true;
+    }
+
+    // Fallback keyboard-only wake poll used while ScreenSleeping == true (never wakes on mouse)
+    public static bool CheckKeyboardWake(out string triggerReason) {
+        triggerReason = "";
+        long now = NowMs();
+        for (int k = 8; k <= 254; k++) {
             bool down = (GetAsyncKeyState(k) & 0x8000) != 0;
             if (heldAtSleep[k]) {
                 if (!down) heldAtSleep[k] = false;
                 continue;
             }
-            if (down && now >= keyIgnoreUntilTick) {
-                lastActivityTick = now;
+            if (down && now >= keyIgnoreUntilMs) {
+                lastActivityMs = now;
+                LastKeyPressMs = now;
                 triggerReason = string.Format("Key VK_{0}", k);
-                accumulatedMouseDisplacement = 0;
                 return true;
             }
         }
+        return false;
+    }
 
-        // If in input-ignore grace window, continuously swallow any cursor movement/button releases
-        if (now < ignoreInputUntilTick) {
-            POINT ptGrace;
-            if (GetCursorPos(out ptGrace)) {
-                lastX = ptGrace.x;
-                lastY = ptGrace.y;
-            }
-            accumulatedMouseDisplacement = 0;
-            return false;
-        }
+    // Normal awake idle tracking: both mouse and keyboard reset the idle timer
+    public static void PollAwakeActivity() {
+        long now = NowMs();
+        if (lastActivityMs == 0) lastActivityMs = now;
 
-        // 1. Mouse Movement Detection
         POINT pt;
         if (GetCursorPos(out pt)) {
             if (lastX != -1) {
                 int dx = Math.Abs(pt.x - lastX);
                 int dy = Math.Abs(pt.y - lastY);
-
-                // Ignore sudden multi-monitor cursor teleports when displays disconnect or enter sleep (> 300px in 1 tick)
-                if (ScreenSleeping && (dx > 300 || dy > 300)) {
-                    lastX = pt.x;
-                    lastY = pt.y;
-                    accumulatedMouseDisplacement = 0;
-                    return false;
-                }
-
-                int threshold = ForceSleepMode ? 80 : 25;
-
-                if (dx > 3 || dy > 3) {
-                    accumulatedMouseDisplacement += (dx + dy);
-                }
-
-                if (dx > threshold || dy > threshold || accumulatedMouseDisplacement > (threshold * 2)) {
-                    lastActivityTick = now;
-                    triggerReason = string.Format("Mouse displacement (dx={0}, dy={1}, total={2})", dx, dy, accumulatedMouseDisplacement);
-                    lastX = pt.x;
-                    lastY = pt.y;
-                    accumulatedMouseDisplacement = 0;
-                    return true;
+                if (dx > 8 || dy > 8) {
+                    lastActivityMs = now;
                 }
             }
             lastX = pt.x;
             lastY = pt.y;
         }
 
-        // 2. Physical Mouse Click Detection
-        if ((GetAsyncKeyState(1) & 0x8000) != 0) {
-            lastActivityTick = now;
-            triggerReason = "Mouse Left Click";
-            accumulatedMouseDisplacement = 0;
-            return true;
-        }
-        if ((GetAsyncKeyState(2) & 0x8000) != 0) {
-            lastActivityTick = now;
-            triggerReason = "Mouse Right Click";
-            accumulatedMouseDisplacement = 0;
-            return true;
-        }
-        if ((GetAsyncKeyState(4) & 0x8000) != 0) {
-            lastActivityTick = now;
-            triggerReason = "Mouse Middle Click";
-            accumulatedMouseDisplacement = 0;
-            return true;
+        if ((GetAsyncKeyState(1) & 0x8000) != 0 ||
+            (GetAsyncKeyState(2) & 0x8000) != 0 ||
+            (GetAsyncKeyState(4) & 0x8000) != 0) {
+            lastActivityMs = now;
+            return;
         }
 
-        return false;
+        for (int k = 8; k <= 254; k++) {
+            if ((GetAsyncKeyState(k) & 0x8000) != 0) {
+                lastActivityMs = now;
+                return;
+            }
+        }
     }
 
     public static int GetIdleSeconds() {
-        string dummy;
-        CheckForUserInput(out dummy);
-        long now = Environment.TickCount;
-        long diff = now - lastActivityTick;
-        if (diff < 0) { lastActivityTick = now; return 0; }
+        PollAwakeActivity();
+        long now = NowMs();
+        long diff = now - lastActivityMs;
+        if (diff < 0) { lastActivityMs = now; return 0; }
         return (int)(diff / 1000);
     }
 
     public static volatile bool ScreenSleeping = false;
 
     public static void TurnScreenOff(IntPtr ourHwnd) {
+        LastTurnOffMs = NowMs();
         ScreenSleeping = true;
-        SetInputIgnorePeriod(5000);
+        BeginSleepInputGuard(450);
 
-        // Turn screen off using HWND_BROADCAST ((IntPtr)(-1)) via SendMessageTimeout and PostMessage.
-        // HWND_BROADCAST on 64-bit Windows is (IntPtr)(-1), NOT 0xFFFF.
-        IntPtr result;
-        SendMessageTimeout((IntPtr)(-1), 0x0112, (IntPtr)0xF170, (IntPtr)2, 0x0002, 1000, out result);
-        PostMessage((IntPtr)(-1), 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        // Single-shot DefWindowProc on our own window handle (avoids HWND_BROADCAST hangs & flashing)
+        if (ourHwnd != IntPtr.Zero) {
+            DefWindowProc(ourHwnd, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        } else {
+            PostMessage((IntPtr)0xFFFF, 0x0112, (IntPtr)0xF170, (IntPtr)2);
+        }
+    }
+
+    public static void RunHiddenPowerCfg(string args) {
+        ThreadPool.QueueUserWorkItem(_ => {
+            try {
+                ProcessStartInfo psi = new ProcessStartInfo("powercfg.exe", args);
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (Process p = Process.Start(psi)) {
+                    if (p != null) p.WaitForExit(3000);
+                }
+            } catch {}
+        });
     }
 
     private static readonly Guid CLSID_MMDeviceEnumerator = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -426,16 +511,18 @@ public class Win32KryptexBoundV6 {
 
     private static Thread trackerThread;
     private static volatile bool trackerRunning = false;
-    private static volatile int wakeStabilizeUntilTick = 0;
+    private static long wakeStabilizeUntilMs = 0;
 
     [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);
 
     public static void NotifyDisplayResuming() {
         ScreenSleeping = false;
         // Hold all window repositioning/DWM work for 3s while the GPUs re-train every display link
-        wakeStabilizeUntilTick = Environment.TickCount + 3000;
-        // One-shot ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED: asks Windows to power every monitor on in one clean step
-        SetThreadExecutionState(0x00000003);
+        wakeStabilizeUntilMs = NowMs() + 3000;
+        // Only poke display power if Windows hasn't already woken the display on keypress
+        if (CurrentDisplayState != 1) {
+            SetThreadExecutionState(0x00000003);
+        }
     }
 
     public static void StartNativeTracker(IntPtr ourHwnd) {
@@ -456,8 +543,8 @@ public class Win32KryptexBoundV6 {
                         continue;
                     }
 
-                    int now = Environment.TickCount;
-                    if (now < wakeStabilizeUntilTick) {
+                    long nowMs = NowMs();
+                    if (nowMs < wakeStabilizeUntilMs) {
                         // Keep the overlay hidden while displays wake; it reappears smoothly afterwards
                         if (wasShown || IsWindowVisible(ourHwnd)) {
                             ShowWindow(ourHwnd, 0);
@@ -466,6 +553,8 @@ public class Win32KryptexBoundV6 {
                         Thread.Sleep(100);
                         continue;
                     }
+
+                    int now = Environment.TickCount;
 
                     if (cachedKryp == IntPtr.Zero || !IsWindow(cachedKryp) || (now - lastSearchTick) > 500) {
                         cachedKryp = FindKryptex();
@@ -538,9 +627,9 @@ public class Win32KryptexBoundV6 {
 '@
     }
 
-    $curDesk = [Win32KryptexBoundV6]::GetCurrentDesktopName()
+    $curDesk = [Win32KryptexBoundV7]::GetCurrentDesktopName()
     if ($curDesk -and ($curDesk -ne "Default")) {
-        $newPid = [Win32KryptexBoundV6]::RelaunchOnDefaultDesktop($MyInvocation.MyCommand.Path, $script:baseDir)
+        $newPid = [Win32KryptexBoundV7]::RelaunchOnDefaultDesktop($MyInvocation.MyCommand.Path, $script:baseDir)
         Write-Log "Relaunched from isolated desktop '$curDesk' onto Winsta0\Default (PID: $newPid)."
         if ($newPid -gt 0) {
             try {
@@ -589,7 +678,7 @@ public class Win32KryptexBoundV6 {
         # 2. Check Core Audio WASAPI Peak metering for browsers (Vivaldi, Chrome, Edge, Firefox, Brave, etc.)
         try {
             $activeApp = ""
-            if ([Win32KryptexBoundV6]::IsBrowserAudioAudible([ref]$activeApp)) {
+            if ([Win32KryptexBoundV7]::IsBrowserAudioAudible([ref]$activeApp)) {
                 return @{ IsPlaying = $true; Source = "Browser Audio: $activeApp" }
             }
         } catch {}
@@ -692,7 +781,7 @@ public class Win32KryptexBoundV6 {
             <!-- Sleep Now Button -->
             <Button x:Name="SleepNowBtn" Grid.Column="5" Content="Sleep Now" Margin="2,0,0,0" Padding="7,1" Height="19"
                     Background="#242834" Foreground="#D0D4E0" FontSize="10" BorderThickness="0" Cursor="Hand"
-                    ToolTip="Shut off monitors immediately (Win+Shift+L)">
+                    ToolTip="Lock and sleep monitors immediately (Ctrl+Alt+L)">
                 <Button.Resources>
                     <Style TargetType="Border">
                         <Setter Property="CornerRadius" Value="3"/>
@@ -728,8 +817,8 @@ public class Win32KryptexBoundV6 {
     Update-UIState
 
     $script:isScreenOff = $false
-    $script:wakeGraceUntilTick = 0
-    $script:lastIdleCheck = 0
+    $script:wakeGraceUntilMs = 0
+    $script:lastIdleCheckMs = 0
 
     $script:minerProcesses = @(
         'kryptex_*',
@@ -791,7 +880,8 @@ public class Win32KryptexBoundV6 {
 
     # ---- Max performance while screens are asleep (network adapters are never touched) ----
     $script:prevPlanFile = Join-Path $script:baseDir "prev-powerplan.txt"
-    $script:maxPerfActive = $false
+    $script:maxPerfSettingsApplied = $false
+    $script:planSwitchedByUs = $false
 
     function Get-ActivePlanGuid {
         $o = (& powercfg /getactivescheme 2>$null) -join ' '
@@ -799,85 +889,179 @@ public class Win32KryptexBoundV6 {
         return $null
     }
 
-    function Enter-MaxPerformance {
-        if ($script:maxPerfActive) { return }
+    function Enter-MaxPerformanceAsync {
         try {
             $cur = Get-ActivePlanGuid
             $high = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
             $ultimate = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-            if ($cur -and $cur -ne $high -and $cur -ne $ultimate) { Set-Content -Path $script:prevPlanFile -Value $cur -Force }
-            elseif (-not (Test-Path $script:prevPlanFile) -and $cur) { Set-Content -Path $script:prevPlanFile -Value $cur -Force }
-            & powercfg /setactive $high 2>$null
-            if ((Get-ActivePlanGuid) -ne $high) {
-                & powercfg /duplicatescheme $ultimate 2>$null | Out-Null
-                & powercfg /setactive $ultimate 2>$null
+            $alreadyMax = ($cur -eq $high -or $cur -eq $ultimate)
+
+            if (-not $alreadyMax) {
+                if ($cur) { Set-Content -Path $script:prevPlanFile -Value $cur -Force }
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setactive $high")
+                $script:planSwitchedByUs = $true
+                $script:maxPerfSettingsApplied = $false
+                Write-Log "Max performance power plan engaged for sleep mode (network adapters untouched)."
+            } else {
+                $script:planSwitchedByUs = $false
             }
-            # CPU never throttles down, never parks cores; PCIe (GPU) link power saving off; USB selective suspend off
-            & powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100 2>$null
-            & powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100 2>$null
-            & powercfg /setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0 2>$null
-            & powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0 2>$null
-            & powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0 2>$null
-            & powercfg /setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0 2>$null
-            & powercfg /setactive SCHEME_CURRENT 2>$null
-            $script:maxPerfActive = $true
-            Write-Log "Max performance power plan engaged for sleep mode (network adapters untouched)."
+
+            if (-not $script:maxPerfSettingsApplied) {
+                $script:maxPerfSettingsApplied = $true
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100")
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100")
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0")
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0")
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0")
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0")
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0")
+            }
         } catch { Write-Log "Max performance engage failed: $($_.Exception.Message)" }
     }
 
-    function Exit-MaxPerformance {
-        if (-not $script:maxPerfActive -and -not (Test-Path $script:prevPlanFile)) { return }
+    function Exit-MaxPerformanceAsync {
         try {
-            if (Test-Path $script:prevPlanFile) {
+            if ($script:planSwitchedByUs -and (Test-Path $script:prevPlanFile)) {
                 $prev = (Get-Content $script:prevPlanFile -Raw).Trim()
-                if ($prev) { & powercfg /setactive $prev 2>$null }
+                if ($prev) { [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setactive $prev") }
+                Remove-Item $script:prevPlanFile -Force -ErrorAction SilentlyContinue
+                $script:planSwitchedByUs = $false
+                Write-Log "Previous power plan restored."
+            } elseif (Test-Path $script:prevPlanFile) {
                 Remove-Item $script:prevPlanFile -Force -ErrorAction SilentlyContinue
             }
-            $script:maxPerfActive = $false
-            Write-Log "Previous power plan restored."
         } catch { Write-Log "Power plan restore failed: $($_.Exception.Message)" }
     }
 
-    # Recover from a previous crash that left the max performance plan active
-    if (Test-Path $script:prevPlanFile) { Exit-MaxPerformance }
+    # Recover from a previous crash that left a different power plan saved
+    if (Test-Path $script:prevPlanFile) {
+        try {
+            $stalePrev = (Get-Content $script:prevPlanFile -Raw).Trim()
+            $cur = Get-ActivePlanGuid
+            if ($stalePrev -and $cur -and $stalePrev -ne $cur) {
+                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setactive $stalePrev")
+            }
+            Remove-Item $script:prevPlanFile -Force -ErrorAction SilentlyContinue
+        } catch {}
+    }
 
-    $script:executeScreenOff = {
-        param([string]$reason, [bool]$lockWorkstation = $false, [bool]$isForce = $false)
-        Write-Log "$reason. Turning screen off (ForceMode=$isForce)."
-        $script:isScreenOff = $true
-        [Win32KryptexBoundV6]::ScreenSleeping = $true
-        [Win32KryptexBoundV6]::ForceSleepMode = $isForce
-        Enter-MaxPerformance
-        [Win32KryptexBoundV6]::SetInputIgnorePeriod(5000)
-        if ($lockWorkstation) {
-            try { [Win32KryptexBoundV6]::LockWorkStation() | Out-Null } catch {}
-            Start-Sleep -Milliseconds 600
+    # ---- Non-blocking, deduplicated sleep/wake state machine ----
+    $script:isSessionLocked = $false
+    $script:ignoreSessionLockUntilMs = 0
+    $script:reSleepCount = 0
+    $script:lastReSleepMs = 0
+    $script:lastReSleepWindowStartMs = 0
+
+    $script:sleepStepTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:sleepStage = 0
+    $script:sleepStepTimer.Add_Tick({
+        $script:sleepStepTimer.Stop()
+        if (-not $script:isScreenOff) { return }
+        if ($script:sleepStage -eq 1) {
+            # Stage 1: Lock workstation, then wait 750ms for lock screen transition before turning monitors off once
+            $script:ignoreSessionLockUntilMs = [Win32KryptexBoundV7]::NowMs() + 5000
+            $script:isSessionLocked = $true
+            try { [Win32KryptexBoundV7]::LockWorkStation() | Out-Null } catch {}
+            $script:sleepStage = 2
+            $script:sleepStepTimer.Interval = [TimeSpan]::FromMilliseconds(750)
+            $script:sleepStepTimer.Start()
+        } elseif ($script:sleepStage -eq 2) {
+            $script:sleepStage = 0
+            [Win32KryptexBoundV7]::TurnScreenOff($script:ourHwnd)
         }
-        [Win32KryptexBoundV6]::TurnScreenOff($script:ourHwnd)
+    })
+
+    $script:reSleepTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:reSleepTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+    $script:reSleepTimer.Add_Tick({
+        $script:reSleepTimer.Stop()
+        $nowMs = [Win32KryptexBoundV7]::NowMs()
+        if ($script:isScreenOff -and (-not $script:isSessionLocked) -and (($nowMs - [Win32KryptexBoundV7]::LastKeyPressMs) -gt 1500)) {
+            if (($nowMs - $script:lastReSleepWindowStartMs) -gt 30000) {
+                $script:reSleepCount = 0
+                $script:lastReSleepWindowStartMs = $nowMs
+            }
+            if ($script:reSleepCount -lt 5) {
+                $script:reSleepCount++
+                $script:lastReSleepMs = $nowMs
+                Write-Log "Display woke without keypress (mouse/background). Putting display back to sleep."
+                [Win32KryptexBoundV7]::TurnScreenOff($script:ourHwnd)
+            }
+        }
+    })
+
+    $script:resumeFromSleep = {
+        param([string]$reason)
+        $script:sleepStepTimer.Stop()
+        $script:reSleepTimer.Stop()
+        $script:sleepStage = 0
+        Write-Log "$reason. Resuming display."
+        $script:isScreenOff = $false
+        [Win32KryptexBoundV7]::ForceSleepMode = $false
+        [Win32KryptexBoundV7]::NotifyDisplayResuming()
+        Exit-MaxPerformanceAsync
+        [Win32KryptexBoundV7]::ResetActivity()
+        $script:wakeGraceUntilMs = [Win32KryptexBoundV7]::NowMs() + 20000
+    }
+
+    $script:requestSleep = {
+        param([string]$reason, [bool]$lockWorkstation = $false, [bool]$isForce = $false, [int]$initialDelayMs = 450)
+        $script:sleepStepTimer.Stop()
+        $script:reSleepTimer.Stop()
+        try { [Win32KryptexBoundV7]::ShowWindow($script:ourHwnd, 0) | Out-Null } catch {}
+
+        Write-Log "$reason. Entering sleep mode (Lock=$lockWorkstation)."
+        $script:isScreenOff = $true
+        [Win32KryptexBoundV7]::ScreenSleeping = $true
+        [Win32KryptexBoundV7]::ForceSleepMode = $isForce
+        $script:reSleepCount = 0
+        [Win32KryptexBoundV7]::BeginSleepInputGuard(600)
+        Enter-MaxPerformanceAsync
+
+        if ($lockWorkstation) {
+            $script:sleepStage = 1
+            $script:sleepStepTimer.Interval = [TimeSpan]::FromMilliseconds([Math]::Max(50, $initialDelayMs))
+            $script:sleepStepTimer.Start()
+        } elseif ($initialDelayMs -gt 0) {
+            $script:sleepStage = 2
+            $script:sleepStepTimer.Interval = [TimeSpan]::FromMilliseconds($initialDelayMs)
+            $script:sleepStepTimer.Start()
+        } else {
+            $script:sleepStage = 0
+            [Win32KryptexBoundV7]::TurnScreenOff($script:ourHwnd)
+        }
     }
 
     $script:sleepNowBtn.Add_Click({
-        # Behaves exactly like Ctrl+Alt+L: lock Windows and sleep all monitors
-        try { [Win32KryptexBoundV6]::ShowWindow($script:ourHwnd, 0) | Out-Null } catch {}
-        # Let the mouse button fully release before sleeping so the click cannot wake the screens
-        Start-Sleep -Milliseconds 500
-        & $script:executeScreenOff "User clicked [Sleep Now] (same as Ctrl+Alt+L)" $true $true
+        & $script:requestSleep "User clicked [Sleep Now] (same as Ctrl+Alt+L)" $true $true 450
     })
 
     $script:helper = New-Object System.Windows.Interop.WindowInteropHelper($script:window)
     $script:ourHwnd = $script:helper.EnsureHandle()
     $script:source = [System.Windows.Interop.HwndSource]::FromHwnd($script:ourHwnd)
 
-    [Win32KryptexBoundV6]::RegisterHotKey($script:ourHwnd, 1, 0x000C, 0x4C) | Out-Null # Win+Shift+L
-    [Win32KryptexBoundV6]::RegisterHotKey($script:ourHwnd, 2, 0x0003, 0x4C) | Out-Null # Ctrl+Alt+L
+    $script:powerNotifyHandle = [Win32KryptexBoundV7]::RegisterInputAndPowerNotifications($script:ourHwnd)
+    Write-Log "Raw Input (keyboard-only wake) and display power notifications registered."
+
+    [Win32KryptexBoundV7]::RegisterHotKey($script:ourHwnd, 1, 0x000C, 0x4C) | Out-Null # Win+Shift+L
+    [Win32KryptexBoundV7]::RegisterHotKey($script:ourHwnd, 2, 0x0003, 0x4C) | Out-Null # Ctrl+Alt+L
     Write-Log "Hotkeys registered successfully (Win+Shift+L, Ctrl+Alt+L)."
 
-    # Listen for Windows Session Lock (e.g. Win+L, Start Menu Lock, LockWorkStation)
+    # Listen for Windows Session Lock / Unlock (Win+L, Start Menu Lock, LockWorkStation)
     $script:sessionSwitchHandler = [Microsoft.Win32.SessionSwitchEventHandler]{
         param($s, $e)
+        $nowMs = [Win32KryptexBoundV7]::NowMs()
         if ($e.Reason -eq [Microsoft.Win32.SessionSwitchReason]::SessionLock) {
-            Start-Sleep -Milliseconds 600
-            & $script:executeScreenOff "Windows session locked (Win+L / SessionLock)" $false $true
+            $script:isSessionLocked = $true
+            if ($nowMs -lt $script:ignoreSessionLockUntilMs -or $script:isScreenOff) {
+                return
+            }
+            & $script:requestSleep "Windows session locked (Win+L / SessionLock)" $false $true 750
+        } elseif ($e.Reason -eq [Microsoft.Win32.SessionSwitchReason]::SessionUnlock) {
+            $script:isSessionLocked = $false
+            if ($script:isScreenOff) {
+                & $script:resumeFromSleep "Windows session unlocked"
+            }
         }
     }
     [Microsoft.Win32.SystemEvents]::add_SessionSwitch($script:sessionSwitchHandler)
@@ -887,72 +1071,92 @@ public class Win32KryptexBoundV6 {
         if ($msg -eq 0x0312) { # WM_HOTKEY
             $hotkeyId = [int]$wParam
             if ($hotkeyId -eq 2) {
-                # Ctrl+Alt+L pressed -> Lock Windows and sleep monitors
-                & $script:executeScreenOff "Hotkey pressed [Ctrl+Alt+L]" $true $true
+                & $script:requestSleep "Hotkey pressed [Ctrl+Alt+L]" $true $true 450
             } else {
-                # Win+Shift+L pressed -> Just sleep monitors without locking
-                & $script:executeScreenOff "Hotkey pressed [Win+Shift+L]" $false $true
+                & $script:requestSleep "Hotkey pressed [Win+Shift+L]" $false $true 450
             }
             $handled = $true
+        } elseif ($msg -eq 0x00FF) { # WM_INPUT (Passive Keyboard Raw Input)
+            $vk = 0
+            if ([Win32KryptexBoundV7]::ProcessRawKeyboardInput($lParam, [ref]$vk)) {
+                if ($script:isScreenOff -and (-not $script:isSessionLocked)) {
+                    & $script:resumeFromSleep "Keyboard press (VK_$vk)"
+                }
+            }
+        } elseif ($msg -eq 0x0218) { # WM_POWERBROADCAST
+            $dispState = 1
+            if ([Win32KryptexBoundV7]::ProcessPowerBroadcast($wParam, $lParam, [ref]$dispState)) {
+                if ($dispState -eq 1 -and $script:isScreenOff -and (-not $script:isSessionLocked)) {
+                    $nowMs = [Win32KryptexBoundV7]::NowMs()
+                    if ((($nowMs - [Win32KryptexBoundV7]::LastTurnOffMs) -gt 1500) -and (($nowMs - [Win32KryptexBoundV7]::LastKeyPressMs) -gt 1500)) {
+                        if (($nowMs - $script:lastReSleepMs) -gt 2000) {
+                            $script:reSleepTimer.Stop()
+                            $script:reSleepTimer.Start()
+                        }
+                    }
+                }
+            }
         }
     })
 
     $script:window.Add_Closed({
-        try { Exit-MaxPerformance } catch {}
+        try { Exit-MaxPerformanceAsync } catch {}
         try { [Microsoft.Win32.SystemEvents]::remove_SessionSwitch($script:sessionSwitchHandler) } catch {}
-        [Win32KryptexBoundV6]::StopNativeTracker()
-        [Win32KryptexBoundV6]::UnregisterHotKey($script:ourHwnd, 1) | Out-Null
-        [Win32KryptexBoundV6]::UnregisterHotKey($script:ourHwnd, 2) | Out-Null
+        if ($script:powerNotifyHandle -ne [IntPtr]::Zero) {
+            try { [Win32KryptexBoundV7]::UnregisterPowerSettingNotification($script:powerNotifyHandle) | Out-Null } catch {}
+        }
+        [Win32KryptexBoundV7]::StopNativeTracker()
+        [Win32KryptexBoundV7]::UnregisterHotKey($script:ourHwnd, 1) | Out-Null
+        [Win32KryptexBoundV7]::UnregisterHotKey($script:ourHwnd, 2) | Out-Null
         Write-Log "Kryptex Companion Exited."
     })
 
     # Start dedicated 250 FPS C# window tracker thread
-    [Win32KryptexBoundV6]::StartNativeTracker($script:ourHwnd)
+    [Win32KryptexBoundV7]::StartNativeTracker($script:ourHwnd)
 
     # Idle & DPMS timer (lightweight check every 250ms)
     $script:timer = New-Object System.Windows.Threading.DispatcherTimer
     $script:timer.Interval = [TimeSpan]::FromMilliseconds(250)
 
-    $script:lastVideoPlayingLog = 0
+    $script:lastVideoPlayingLogMs = 0
 
     $script:timer.Add_Tick({
         try {
-            $now = [Environment]::TickCount
-            $triggerReason = ""
-            $userInput = [Win32KryptexBoundV6]::CheckForUserInput([ref]$triggerReason)
+            $nowMs = [Win32KryptexBoundV7]::NowMs()
 
-            if ($userInput) {
-                if ($script:isScreenOff) {
-                    Write-Log "User input detected ($triggerReason). Resuming display."
-                    $script:isScreenOff = $false
-                    [Win32KryptexBoundV6]::NotifyDisplayResuming()
-                    Exit-MaxPerformance
-                    [Win32KryptexBoundV6]::ForceSleepMode = $false
-                    $script:wakeGraceUntilTick = $now + 20000
+            if ($script:isScreenOff) {
+                # Fallback keyboard-only poll while sleeping (mouse never wakes)
+                if (-not $script:isSessionLocked) {
+                    $triggerReason = ""
+                    if ([Win32KryptexBoundV7]::CheckKeyboardWake([ref]$triggerReason)) {
+                        & $script:resumeFromSleep $triggerReason
+                    }
                 }
+                return
             }
 
-            if (-not $script:isScreenOff -and $script:autoSleepEnabled -and ($now -gt $script:wakeGraceUntilTick)) {
-                if (($now - $script:lastIdleCheck) -ge 2000 -or ($now - $script:lastIdleCheck) -lt 0) {
-                    $script:lastIdleCheck = $now
+            [Win32KryptexBoundV7]::PollAwakeActivity()
+
+            if ($script:autoSleepEnabled -and ($nowMs -gt $script:wakeGraceUntilMs)) {
+                if (($nowMs - $script:lastIdleCheckMs) -ge 2000) {
+                    $script:lastIdleCheckMs = $nowMs
 
                     $miners = Get-Process -Name $script:minerProcesses -ErrorAction SilentlyContinue
                     if ($miners) {
-                        $idleSec = [Win32KryptexBoundV6]::GetIdleSeconds()
+                        $idleSec = [Win32KryptexBoundV7]::GetIdleSeconds()
 
                         if ($idleSec -ge $script:idleThresholdSeconds) {
                             # Verify whether a video (YouTube, browser video/audio) is currently playing
                             $videoStatus = Test-IsVideoOrAudioPlaying
                             if ($videoStatus.IsPlaying) {
                                 # Prevent auto-sleep while YouTube/video is playing; reset activity tick so user is not interrupted
-                                [Win32KryptexBoundV6]::ResetActivity()
-                                if (($now - $script:lastVideoPlayingLog) -gt 60000 -or ($now - $script:lastVideoPlayingLog) -lt 0) {
+                                [Win32KryptexBoundV7]::ResetActivity()
+                                if (($nowMs - $script:lastVideoPlayingLogMs) -gt 60000) {
                                     Write-Log "Idle threshold reached ($($script:idleThresholdSeconds)s), but sleep deferred because $($videoStatus.Source) is active."
-                                    $script:lastVideoPlayingLog = $now
+                                    $script:lastVideoPlayingLogMs = $nowMs
                                 }
                             } else {
-                                Write-Log "Idle threshold ($($script:idleThresholdSeconds)s) reached while mining. Turning screen off once."
-                                & $script:executeScreenOff "Auto-idle threshold reached ($($script:idleThresholdSeconds)s)" $false $false
+                                & $script:requestSleep "Idle threshold ($($script:idleThresholdSeconds)s) reached while mining" $false $false 0
                             }
                         }
                     }
