@@ -371,8 +371,28 @@ public class Win32KryptexBoundV8 {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct REASON_CONTEXT {
+        public uint Version;
+        public uint Flags;
+        public string SimpleReasonString;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr PowerCreateRequest(ref REASON_CONTEXT Context);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool PowerSetRequest(IntPtr PowerRequest, int RequestType);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool PowerClearRequest(IntPtr PowerRequest, int RequestType);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
     public static void WakeScreen(IntPtr ourHwnd) {
         ScreenSleeping = false;
+        CurrentDisplayState = 1;
         long now = NowMs();
         LastKeyPressMs = now;
         lastActivityMs = now;
@@ -397,9 +417,30 @@ public class Win32KryptexBoundV8 {
             }
         } catch {}
 
-        try {
-            SetThreadExecutionState(0x00000003); // ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
-        } catch {}
+        ThreadPool.QueueUserWorkItem(_ => {
+            IntPtr hReq = IntPtr.Zero;
+            try {
+                SetThreadExecutionState(0x80000003); // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+                REASON_CONTEXT ctx = new REASON_CONTEXT();
+                ctx.Version = 0; // POWER_REQUEST_CONTEXT_VERSION
+                ctx.Flags = 1;   // POWER_REQUEST_CONTEXT_SIMPLE_STRING
+                ctx.SimpleReasonString = "Kryptex Sleep Remote Wake";
+                hReq = PowerCreateRequest(ref ctx);
+                if (hReq != IntPtr.Zero && hReq != (IntPtr)(-1)) {
+                    PowerSetRequest(hReq, 0); // PowerRequestDisplayRequired
+                }
+                Thread.Sleep(1500);
+            } catch {}
+            finally {
+                try {
+                    if (hReq != IntPtr.Zero && hReq != (IntPtr)(-1)) {
+                        PowerClearRequest(hReq, 0);
+                        CloseHandle(hReq);
+                    }
+                } catch {}
+                try { SetThreadExecutionState(0x80000000); } catch {} // ES_CONTINUOUS (release)
+            }
+        });
     }
 
     // ---- Embedded Thread-Safe Phone Remote HTTP Server (TcpListener, zero Admin/URLACL) ----
@@ -1614,8 +1655,16 @@ public class Win32KryptexBoundV8 {
         } elseif ($msg -eq 0x0218) { # WM_POWERBROADCAST
             $dispState = 1
             if ([Win32KryptexBoundV8]::ProcessPowerBroadcast($wParam, $lParam, [ref]$dispState)) {
-                if ($dispState -eq 1 -and $script:isScreenOff -and (-not $script:isSessionLocked)) {
-                    $nowMs = [Win32KryptexBoundV8]::NowMs()
+                $nowMs = [Win32KryptexBoundV8]::NowMs()
+                if ($dispState -eq 0) {
+                    if (-not $script:isScreenOff -and (($nowMs - [Win32KryptexBoundV8]::LastKeyPressMs) -gt 3000)) {
+                        $script:isScreenOff = $true
+                        [Win32KryptexBoundV8]::ScreenSleeping = $true
+                        if (Get-Command Update-RemoteStatusSnapshot -ErrorAction SilentlyContinue) {
+                            Update-RemoteStatusSnapshot
+                        }
+                    }
+                } elseif ($dispState -eq 1 -and $script:isScreenOff -and (-not $script:isSessionLocked)) {
                     if ((($nowMs - [Win32KryptexBoundV8]::LastTurnOffMs) -gt 1500) -and (($nowMs - [Win32KryptexBoundV8]::LastKeyPressMs) -gt 1500)) {
                         if (($nowMs - $script:lastReSleepMs) -gt 2000) {
                             $script:reSleepTimer.Stop()
@@ -1763,14 +1812,18 @@ public class Win32KryptexBoundV8 {
                             }
                         }
                         'sleep' {
-                            $useLock = $script:lockOnRemoteSleep
-                            if ($cmd.Param -eq 'true') { $useLock = $true }
-                            elseif ($cmd.Param -eq 'false') { $useLock = $false }
-                            & $script:requestSleep "Phone remote [Sleep]" $useLock $true 150
+                            if (-not $script:isScreenOff) {
+                                $useLock = $script:lockOnRemoteSleep
+                                if ($cmd.Param -eq 'true') { $useLock = $true }
+                                elseif ($cmd.Param -eq 'false') { $useLock = $false }
+                                & $script:requestSleep "Phone remote [Sleep]" $useLock $true 150
+                            }
                         }
                         'wake' {
-                            & $script:resumeFromSleep "Phone remote [Wake Display]"
-                            [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
+                            if ($script:isScreenOff -or ([Win32KryptexBoundV8]::CurrentDisplayState -ne 1)) {
+                                & $script:resumeFromSleep "Phone remote [Wake Display]"
+                                [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
+                            }
                         }
                         'toggle-autosleep' {
                             $script:autoSleepEnabled = -not $script:autoSleepEnabled

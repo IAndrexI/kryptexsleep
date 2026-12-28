@@ -235,26 +235,32 @@
       gap: 0.85rem;
     }
 
+    .action-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+      gap: 0.65rem;
+    }
+
     .hero-btn {
       inline-size: 100%;
-      min-block-size: 5.5rem;
+      min-block-size: 5rem;
       border: 0;
       border-radius: 12px;
-      padding: 1rem 1.25rem;
+      padding: 0.9rem 1rem;
       cursor: pointer;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 0.25rem;
+      gap: 0.2rem;
       text-align: center;
       background-color: var(--accent);
       color: var(--accent-ink);
       font-family: inherit;
-      transition: transform 0.08s ease, opacity 0.15s ease, background-color 0.15s ease;
+      transition: transform 0.08s ease, opacity 0.15s ease, filter 0.15s ease;
     }
 
-    .hero-btn.is-sleeping {
+    .hero-btn.wake-btn {
       background-color: var(--wake);
       color: var(--wake-ink);
     }
@@ -264,20 +270,21 @@
     }
 
     .hero-btn:disabled {
-      opacity: 0.65;
-      cursor: wait;
+      opacity: 0.42;
+      cursor: not-allowed;
+      filter: grayscale(0.45);
     }
 
     .hero-btn-label {
-      font-size: 1.35rem;
+      font-size: 1.15rem;
       font-weight: 800;
       letter-spacing: -0.01em;
     }
 
     .hero-btn-sub {
-      font-size: 0.85rem;
+      font-size: 0.78rem;
       font-weight: 600;
-      opacity: 0.88;
+      opacity: 0.9;
     }
 
     .state-row {
@@ -522,10 +529,16 @@
         <span id="displayStateText" class="state-strong">Checking...</span>
       </div>
 
-      <button id="sleepToggleBtn" class="hero-btn" type="button">
-        <span id="sleepBtnLabel" class="hero-btn-label">Sleep Now</span>
-        <span id="sleepBtnSub" class="hero-btn-sub">Tap to turn off monitors</span>
-      </button>
+      <div class="action-grid" role="group" aria-label="Display power actions">
+        <button id="sleepNowBtn" class="hero-btn" type="button" disabled>
+          <span id="sleepBtnLabel" class="hero-btn-label">Sleep Now</span>
+          <span id="sleepBtnSub" class="hero-btn-sub">Checking...</span>
+        </button>
+        <button id="wakeNowBtn" class="hero-btn wake-btn" type="button" disabled>
+          <span id="wakeBtnLabel" class="hero-btn-label">Wake Display</span>
+          <span id="wakeBtnSub" class="hero-btn-sub">Checking...</span>
+        </button>
+      </div>
 
       <hr class="divider">
 
@@ -595,9 +608,12 @@
       var minerPill = document.getElementById('minerPill');
       var minerText = document.getElementById('minerText');
       var displayStateText = document.getElementById('displayStateText');
-      var sleepToggleBtn = document.getElementById('sleepToggleBtn');
+      var sleepNowBtn = document.getElementById('sleepNowBtn');
       var sleepBtnLabel = document.getElementById('sleepBtnLabel');
       var sleepBtnSub = document.getElementById('sleepBtnSub');
+      var wakeNowBtn = document.getElementById('wakeNowBtn');
+      var wakeBtnLabel = document.getElementById('wakeBtnLabel');
+      var wakeBtnSub = document.getElementById('wakeBtnSub');
       var lockToggle = document.getElementById('lockToggle');
       var autoSleepToggle = document.getElementById('autoSleepToggle');
       var idleReadout = document.getElementById('idleReadout');
@@ -668,17 +684,19 @@
         }
 
         if (sleeping) {
-          sleepToggleBtn.classList.add('is-sleeping');
-          sleepBtnLabel.textContent = 'Wake Display';
-          sleepBtnSub.textContent = locked
-            ? 'Monitors asleep (Windows locked - tap to wake)'
-            : 'Monitors asleep - tap to wake';
-        } else {
-          sleepToggleBtn.classList.remove('is-sleeping');
+          sleepNowBtn.disabled = true;
           sleepBtnLabel.textContent = 'Sleep Now';
-          sleepBtnSub.textContent = lockPref
-            ? 'Locks Windows and turns off monitors'
-            : 'Turns off monitors without locking';
+          sleepBtnSub.textContent = 'Already asleep';
+          wakeNowBtn.disabled = busy;
+          wakeBtnLabel.textContent = 'Wake Display';
+          wakeBtnSub.textContent = locked ? 'Tap to wake (locked)' : 'Tap to wake monitors';
+        } else {
+          sleepNowBtn.disabled = busy;
+          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnSub.textContent = lockPref ? 'Locks & sleeps monitors' : 'Sleeps monitors only';
+          wakeNowBtn.disabled = true;
+          wakeBtnLabel.textContent = 'Wake Display';
+          wakeBtnSub.textContent = 'Already awake';
         }
 
         lockToggle.checked = lockPref;
@@ -721,10 +739,16 @@
           });
       }
 
-      function sendAction(path, bodyObj, successMsg) {
+      function sendAction(path, bodyObj, successMsg, expectSleeping) {
         if (busy) return;
         busy = true;
-        sleepToggleBtn.disabled = true;
+        sleepNowBtn.disabled = true;
+        wakeNowBtn.disabled = true;
+        if (expectSleeping === true) {
+          sleepBtnSub.textContent = 'Sleeping...';
+        } else if (expectSleeping === false) {
+          wakeBtnSub.textContent = 'Waking...';
+        }
         fetch(path, {
           method: 'POST',
           credentials: 'same-origin',
@@ -740,24 +764,47 @@
             return res.json();
           })
           .then(function (data) {
-            if (data) {
-              renderStatus(data);
-              if (successMsg) setBanner(successMsg, 'success');
+            if (!data) return;
+            busy = false;
+            renderStatus(data);
+            if (expectSleeping === true && data.sleeping !== true) {
+              sleepNowBtn.disabled = false;
+              sleepBtnSub.textContent = 'Tap to retry';
+              setBanner('Sleep failed - tap to retry', 'error');
+            } else if (expectSleeping === false && data.sleeping !== false) {
+              wakeNowBtn.disabled = false;
+              wakeBtnSub.textContent = 'Tap to retry';
+              setBanner('Wake failed - tap to retry', 'error');
+            } else if (successMsg) {
+              setBanner(successMsg, 'success');
             }
           })
           .catch(function () {
-            markOffline();
-            setBanner('Could not reach PC', 'error');
-          })
-          .finally(function () {
             busy = false;
-            sleepToggleBtn.disabled = false;
+            markOffline();
+            if (expectSleeping === true) {
+              sleepNowBtn.disabled = false;
+              sleepBtnSub.textContent = 'Tap to retry';
+              setBanner('Sleep failed - tap to retry', 'error');
+            } else if (expectSleeping === false) {
+              wakeNowBtn.disabled = false;
+              wakeBtnSub.textContent = 'Tap to retry';
+              setBanner('Wake failed - tap to retry', 'error');
+            } else {
+              if (currentStatus) renderStatus(currentStatus);
+              setBanner('Could not reach PC', 'error');
+            }
           });
       }
 
-      sleepToggleBtn.addEventListener('click', function () {
-        var wasSleeping = currentStatus && currentStatus.sleeping;
-        sendAction('/api/toggle-sleep', { lock: lockToggle.checked }, wasSleeping ? 'Waking displays' : 'Entering sleep mode');
+      sleepNowBtn.addEventListener('click', function () {
+        if (sleepNowBtn.disabled || busy) return;
+        sendAction('/api/sleep', { lock: lockToggle.checked }, 'Entering sleep mode', true);
+      });
+
+      wakeNowBtn.addEventListener('click', function () {
+        if (wakeNowBtn.disabled || busy) return;
+        sendAction('/api/wake', {}, 'Waking displays', false);
       });
 
       lockToggle.addEventListener('change', function () {
