@@ -677,7 +677,7 @@
         <div class="details-body">
           <p id="deviceCountText">Registered devices: 0</p>
           <ul id="deviceList" class="device-list"></ul>
-          <p>Sessions automatically lock after 5 minutes of inactivity or when the app closes.</p>
+          <p>Sessions automatically lock when you refresh, switch tabs or apps, or after 5 minutes of inactivity.</p>
           <button id="addDeviceBtn" class="secondary-btn" type="button">Register Another Device</button>
         </div>
       </details>
@@ -739,6 +739,8 @@
       var authState = { hasPasskeys: false, verified: false, rpId: '', deviceCount: 0, devices: [] };
       var bannerTimer = null;
       var reauthAbort = new AbortController();
+      var authInProgress = false;
+      var lastUnlockedAt = 0;
 
       // Extract ?setup=<token> once and strip immediately from address bar / history
       var initialParams = new URLSearchParams(location.search);
@@ -786,6 +788,26 @@
       function startPolling() {
         stopPolling();
         pollTimer = setInterval(fetchStatus, 3000);
+      }
+
+      function resetLogin(reason, useBeacon) {
+        if (!authState.verified || authInProgress) return;
+        authState.verified = false;
+        busy = false;
+        currentStatus = null;
+        stopPolling();
+        reauthAbort.abort();
+        reauthAbort = new AbortController();
+        showView(authState.hasPasskeys ? 'lock' : 'setup');
+        setBanner(reason || 'Locked. Verify biometrics to continue.', '');
+        if (useBeacon && navigator.sendBeacon) {
+          navigator.sendBeacon('/auth/logout');
+        } else {
+          fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true })
+            .catch(function () {
+              if (navigator.sendBeacon) navigator.sendBeacon('/auth/logout');
+            });
+        }
       }
 
       // Base64URL helpers (used only if parseCreationOptionsFromJSON/parseRequestOptionsFromJSON are unavailable)
@@ -1049,6 +1071,7 @@
           setBanner('Biometric passkeys are not supported on this browser.', 'error');
           return;
         }
+        authInProgress = true;
         registerPhoneBtn.disabled = true;
         try {
           if (typeof PublicKeyCredential.getClientCapabilities === 'function') {
@@ -1124,10 +1147,15 @@
 
           setupTokenFromUrl = '';
           setupTokenInput.value = '';
+          lastUnlockedAt = Date.now();
           setBanner('Phone registered and verified.', 'success');
           await fetchAuthState();
         } finally {
+          authInProgress = false;
           registerPhoneBtn.disabled = false;
+          if (document.hidden && authState.verified) {
+            resetLogin('Session locked.', false);
+          }
         }
       }
 
@@ -1136,6 +1164,7 @@
           setBanner('Biometric passkeys are not supported on this browser.', 'error');
           return;
         }
+        authInProgress = true;
         unlockBtn.disabled = true;
         try {
           reauthAbort.abort();
@@ -1179,6 +1208,7 @@
           });
 
           if (verifyRes.ok) {
+            lastUnlockedAt = Date.now();
             setBanner('Unlocked.', 'success');
             await fetchAuthState();
           } else {
@@ -1192,7 +1222,11 @@
             setBanner(errData.error || 'Verification rejected.', 'error');
           }
         } finally {
+          authInProgress = false;
           unlockBtn.disabled = false;
+          if (document.hidden && authState.verified) {
+            resetLogin('Session locked.', false);
+          }
         }
       }
 
@@ -1253,7 +1287,31 @@
       });
 
       document.addEventListener('visibilitychange', function () {
-        if (!document.hidden && authState.verified) fetchStatus();
+        if (document.hidden) {
+          resetLogin('Session locked when tab/app went to background.', false);
+        } else if (authState.verified) {
+          fetchStatus();
+        }
+      });
+
+      window.addEventListener('blur', function () {
+        if (authState.verified && !authInProgress && (Date.now() - lastUnlockedAt > 400)) {
+          resetLogin('Session locked when focus left the page.', false);
+        }
+      });
+
+      window.addEventListener('pagehide', function () {
+        resetLogin('Session locked.', true);
+      });
+
+      window.addEventListener('pageshow', function (ev) {
+        if (ev.persisted) {
+          authState.verified = false;
+          stopPolling();
+          currentStatus = null;
+          showView(authState.hasPasskeys ? 'lock' : 'setup');
+          fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(function () {});
+        }
       });
 
       fetchAuthState();

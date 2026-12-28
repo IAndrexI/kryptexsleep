@@ -12,6 +12,7 @@ All notable changes to Kryptex Screen Auto-Sleep Companion are documented in thi
 - Added idempotent handling for `/api/sleep` and `/api/wake` routes on the embedded loopback HTTP server (`127.0.0.1:8765`).
 - Added permanent HTTPS biometric gateway (`phone-gateway/server.mjs` on `127.0.0.1:8766`) using `@simplewebauthn/server` over a dedicated Cloudflare Tunnel.
 - Enforced platform passkey verification (`userVerification: "required"`) with one-time 2-minute challenges, rate limiting, CSP nonces, and a 5-minute sliding session TTL (`__Host-kryptex_bio` cookie).
+- Added automatic login reset on page refresh, tab/app switch (`visibilitychange`), focus loss (`blur`), page hide/close (`pagehide`), and bfcache restore (`pageshow`), clearing the session both server-side (on `GET /` and `POST /auth/logout`) and client-side with a short biometric-prompt guard to prevent false locks during unlock.
 - Added background startup launcher scripts (`start-phone-gateway.ps1`, `run-phone-gateway.vbs`) and updated `stop.bat` to stop the gateway cleanly.
 
 ### Embedded Phone Remote HTTP Server and PWA

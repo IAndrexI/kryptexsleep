@@ -325,7 +325,14 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && pathname === '/') {
       const nonce = crypto.randomBytes(16).toString('base64');
       const html = fs.readFileSync(APP_HTML_PATH, 'utf8').replaceAll('{{NONCE}}', nonce);
+      const sessionCookieName = getSessionCookieName(req);
+      const cookies = parseCookies(req.headers.cookie);
+      const sid = cookies[sessionCookieName];
       setSecurityHeaders(res, req, nonce);
+      if (sid) {
+        sessions.delete(sid);
+        res.setHeader('Set-Cookie', formatCookie(sessionCookieName, '', https, 0));
+      }
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(html);
@@ -551,10 +558,11 @@ const server = http.createServer(async (req, res) => {
 
     // Logout / Lock immediately
     if (method === 'POST' && pathname === '/auth/logout') {
-      const active = getActiveSession(req);
-      if (active) sessions.delete(active.sid);
+      const sessionCookieName = getSessionCookieName(req);
+      const sid = parseCookies(req.headers.cookie)[sessionCookieName];
+      if (sid) sessions.delete(sid);
       sendJson(res, req, 200, { ok: true }, {
-        'Set-Cookie': formatCookie(getSessionCookieName(req), '', https, 0),
+        'Set-Cookie': formatCookie(sessionCookieName, '', https, 0),
         'Clear-Site-Data': '"cookies", "storage", "cache"',
       });
       return;
