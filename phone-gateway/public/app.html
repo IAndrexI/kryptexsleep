@@ -1,0 +1,1216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0d0f14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Kryptex Sleep">
+  <title>Kryptex Sleep</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <style>
+    :root {
+      color-scheme: dark light;
+      --target-size: 42px;
+
+      --bg-dark: #0d0f14;
+      --surface-dark: #15171f;
+      --surface-2-dark: #1d212d;
+      --border-dark: #2a2f3f;
+      --text-dark: #eef1f7;
+      --muted-dark: #9aa2b5;
+      --accent-dark: #00e676;
+      --accent-ink-dark: #062112;
+      --wake-dark: #ffab40;
+      --wake-ink-dark: #241300;
+      --danger-dark: #ff5252;
+      --focus-dark: #69f0ae;
+
+      --bg-light: #f2f4f8;
+      --surface-light: #ffffff;
+      --surface-2-light: #e8ecf3;
+      --border-light: #cfd6e3;
+      --text-light: #121620;
+      --muted-light: #4e5668;
+      --accent-light: #008a47;
+      --accent-ink-light: #ffffff;
+      --wake-light: #b85d00;
+      --wake-ink-light: #ffffff;
+      --danger-light: #c62828;
+      --focus-light: #005fcc;
+
+      --bg: var(--bg-dark);
+      --surface: var(--surface-dark);
+      --surface-2: var(--surface-2-dark);
+      --border: var(--border-dark);
+      --text: var(--text-dark);
+      --muted: var(--muted-dark);
+      --accent: var(--accent-dark);
+      --accent-ink: var(--accent-ink-dark);
+      --wake: var(--wake-dark);
+      --wake-ink: var(--wake-ink-dark);
+      --danger: var(--danger-dark);
+      --focus: var(--focus-dark);
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: var(--bg-light);
+        --surface: var(--surface-light);
+        --surface-2: var(--surface-2-light);
+        --border: var(--border-light);
+        --text: var(--text-light);
+        --muted: var(--muted-light);
+        --accent: var(--accent-light);
+        --accent-ink: var(--accent-ink-light);
+        --wake: var(--wake-light);
+        --wake-ink: var(--wake-ink-light);
+        --danger: var(--danger-light);
+        --focus: var(--focus-light);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
+        --wake: light-dark(var(--wake-light), var(--wake-dark));
+        --wake-ink: light-dark(var(--wake-ink-light), var(--wake-ink-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --focus: light-dark(var(--focus-light), var(--focus-dark));
+      }
+    }
+
+    @media (pointer: coarse) {
+      :root {
+        --target-size: 48px;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      accent-color: var(--accent);
+      scroll-padding-bottom: calc(2rem + env(safe-area-inset-bottom, 0px));
+    }
+
+    body {
+      margin: 0;
+      min-block-size: 100dvh;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+      overflow-wrap: break-word;
+      padding:
+        max(1rem, env(safe-area-inset-top, 0px))
+        max(1rem, env(safe-area-inset-right, 0px))
+        max(1.5rem, env(safe-area-inset-bottom, 0px))
+        max(1rem, env(safe-area-inset-left, 0px));
+      display: flex;
+      justify-content: center;
+    }
+
+    .app {
+      inline-size: 100%;
+      max-inline-size: 28rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.25rem 0.15rem;
+    }
+
+    .brand {
+      min-inline-size: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      text-wrap: balance;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 700;
+      text-wrap: balance;
+    }
+
+    p {
+      margin: 0;
+      text-wrap: pretty;
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.38rem;
+      padding: 0.28rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .pill-dot {
+      inline-size: 0.5rem;
+      block-size: 0.5rem;
+      border-radius: 50%;
+      background-color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .pill.ok {
+      color: var(--text);
+      border-color: var(--accent);
+    }
+
+    .pill.ok .pill-dot {
+      background-color: var(--accent);
+    }
+
+    .pill.err {
+      color: var(--text);
+      border-color: var(--danger);
+    }
+
+    .pill.err .pill-dot {
+      background-color: var(--danger);
+    }
+
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .gate-wrap {
+      margin-top: 2rem;
+    }
+
+    .gate-card {
+      text-align: center;
+      align-items: center;
+      padding: 1.75rem 1.25rem;
+      gap: 1rem;
+    }
+
+    .lock-badge {
+      inline-size: 3.5rem;
+      block-size: 3.5rem;
+      border-radius: 50%;
+      background-color: var(--surface-2);
+      border: 1px solid var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+    }
+
+    .lock-badge svg {
+      inline-size: 1.75rem;
+      block-size: 1.75rem;
+    }
+
+    .field-group {
+      inline-size: 100%;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .field-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .hero-btn {
+      inline-size: 100%;
+      min-block-size: 5.25rem;
+      border: 0;
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.25rem;
+      text-align: center;
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-family: inherit;
+      transition: transform 0.08s ease, opacity 0.15s ease, background-color 0.15s ease;
+    }
+
+    .hero-btn.is-sleeping {
+      background-color: var(--wake);
+      color: var(--wake-ink);
+    }
+
+    .hero-btn:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    .hero-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .hero-btn-label {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .hero-btn-sub {
+      font-size: 0.85rem;
+      font-weight: 600;
+      opacity: 0.88;
+    }
+
+    .primary-btn {
+      inline-size: 100%;
+      min-block-size: max(var(--target-size), 50px);
+      border: 0;
+      border-radius: 12px;
+      padding: 0.7rem 1rem;
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-family: inherit;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .primary-btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .state-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .state-strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      min-block-size: var(--target-size);
+      cursor: pointer;
+    }
+
+    .switch-text {
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      min-inline-size: 0;
+    }
+
+    .switch-title {
+      font-size: 0.96rem;
+      font-weight: 650;
+      color: var(--text);
+    }
+
+    .switch-desc {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    input[type="checkbox"][switch] {
+      flex-shrink: 0;
+      margin: 0;
+      cursor: pointer;
+      accent-color: var(--accent);
+      inline-size: 3.1rem;
+      block-size: 1.8rem;
+    }
+
+    input[type="checkbox"][switch].switch-fallback {
+      appearance: none;
+      -webkit-appearance: none;
+      position: relative;
+      inline-size: 3.1rem;
+      block-size: 1.8rem;
+      border-radius: 999px;
+      background-color: var(--surface-2);
+      border: 1px solid var(--border);
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    input[type="checkbox"][switch].switch-fallback::before {
+      content: "";
+      position: absolute;
+      inset-block-start: 0.19rem;
+      inset-inline-start: 0.2rem;
+      inline-size: 1.3rem;
+      block-size: 1.3rem;
+      border-radius: 50%;
+      background-color: var(--text);
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    input[type="checkbox"][switch].switch-fallback:checked {
+      background-color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    input[type="checkbox"][switch].switch-fallback:checked::before {
+      transform: translateX(1.28rem);
+      background-color: var(--accent-ink);
+    }
+
+    :where(button, input, summary):focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(4.2rem, 1fr));
+      gap: 0.45rem;
+    }
+
+    .preset-btn, .secondary-btn {
+      min-block-size: var(--target-size);
+      min-inline-size: var(--target-size);
+      padding: 0.4rem 0.7rem;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background-color: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .preset-btn.active {
+      border-color: var(--accent);
+      background-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .timeout-form {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .text-input {
+      inline-size: 100%;
+      min-inline-size: 0;
+      min-block-size: var(--target-size);
+      padding: 0.45rem 0.75rem;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.95rem;
+    }
+
+    .timeout-form .text-input {
+      flex: 1 1 8rem;
+    }
+
+    .divider {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 0;
+    }
+
+    details {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.75rem 1rem;
+    }
+
+    summary {
+      min-block-size: var(--target-size);
+      display: flex;
+      align-items: center;
+      font-size: 0.92rem;
+      font-weight: 650;
+      cursor: pointer;
+      list-style: none;
+    }
+
+    summary::-webkit-details-marker {
+      display: none;
+    }
+
+    summary::after {
+      content: "+";
+      margin-inline-start: auto;
+      font-size: 1.15rem;
+      color: var(--muted);
+    }
+
+    details[open] summary::after {
+      content: "-";
+    }
+
+    .details-body {
+      padding-top: 0.65rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    .device-list {
+      margin: 0;
+      padding-inline-start: 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      color: var(--text);
+    }
+
+    .status-banner {
+      min-block-size: 1.5rem;
+      font-size: 0.86rem;
+      color: var(--muted);
+      text-align: center;
+      padding: 0.25rem;
+    }
+
+    .status-banner.error {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .status-banner.success {
+      color: var(--accent);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <section id="loadingView" class="gate-wrap">
+      <div class="card gate-card">
+        <h1>Kryptex Sleep</h1>
+        <p class="subtitle">Checking verification status...</p>
+      </div>
+    </section>
+
+    <section id="setupView" class="gate-wrap hidden" aria-label="Register Phone Biometrics">
+      <div class="card gate-card">
+        <div class="lock-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 11a3 3 0 0 1 3 3c0 2.5-.5 4.5-1.5 6"/>
+            <path d="M9 14a3 3 0 0 1 3-3"/>
+            <path d="M6.5 14a5.5 5.5 0 0 1 11 0c0 3-.7 5.3-1.8 7"/>
+            <path d="M4 13a8 8 0 0 1 16 0"/>
+          </svg>
+        </div>
+        <h1>Register This Phone</h1>
+        <p class="subtitle">Pair your fingerprint or face lock to protect Kryptex Sleep controls.</p>
+
+        <div class="field-group">
+          <label class="field-label" for="setupTokenInput">Setup token</label>
+          <input id="setupTokenInput" class="text-input" type="password" autocomplete="off" placeholder="Paste setup token">
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="deviceLabelInput">Device label</label>
+          <input id="deviceLabelInput" class="text-input" type="text" autocomplete="off" maxlength="40" value="My Phone" placeholder="e.g. Galaxy S25 Ultra">
+        </div>
+
+        <button id="registerPhoneBtn" class="primary-btn" type="button">Register Phone (Fingerprint / Face)</button>
+        <button id="switchToUnlockBtn" class="secondary-btn hidden" type="button">Back to Unlock</button>
+      </div>
+    </section>
+
+    <section id="lockView" class="gate-wrap hidden" aria-label="Phone Biometric Verification">
+      <div class="card gate-card">
+        <div class="lock-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="11" width="14" height="10" rx="2"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+        </div>
+        <h1>Kryptex Sleep</h1>
+        <p class="subtitle">Verify with your phone biometrics before interacting.</p>
+        <button id="unlockBtn" class="primary-btn" type="button">Unlock with Fingerprint / Face</button>
+      </div>
+    </section>
+
+    <div id="dashboardView" class="hidden" style="display:flex;flex-direction:column;gap:0.9rem;">
+      <header>
+        <div class="brand">
+          <h1 id="hostTitle">Kryptex Sleep</h1>
+          <p class="subtitle">Verified session</p>
+        </div>
+        <div class="pills">
+          <span id="connPill" class="pill"><span class="pill-dot"></span><span id="connText">Connecting</span></span>
+          <span id="minerPill" class="pill"><span class="pill-dot"></span><span id="minerText">Miner</span></span>
+          <button id="lockSessionBtn" class="secondary-btn" type="button">Lock</button>
+        </div>
+      </header>
+
+      <section class="card" aria-label="Sleep Mode">
+        <div class="state-row">
+          <span>Display status</span>
+          <span id="displayStateText" class="state-strong">Checking...</span>
+        </div>
+
+        <button id="sleepToggleBtn" class="hero-btn" type="button">
+          <span id="sleepBtnLabel" class="hero-btn-label">Sleep Now</span>
+          <span id="sleepBtnSub" class="hero-btn-sub">Tap to turn off monitors</span>
+        </button>
+
+        <hr class="divider">
+
+        <label class="switch-row" for="lockToggle">
+          <span class="switch-text">
+            <span class="switch-title">Lock Windows on sleep</span>
+            <span class="switch-desc">Turn off to wake straight back to desktop from your phone without unlocking.</span>
+          </span>
+          <input id="lockToggle" type="checkbox" switch role="switch" checked>
+        </label>
+      </section>
+
+      <section class="card" aria-label="Auto Sleep Settings">
+        <label class="switch-row" for="autoSleepToggle">
+          <span class="switch-text">
+            <span class="switch-title">Auto Sleep</span>
+            <span id="idleReadout" class="switch-desc">Idle: -- / --</span>
+          </span>
+          <input id="autoSleepToggle" type="checkbox" switch role="switch">
+        </label>
+
+        <div class="preset-grid" role="group" aria-label="Timeout presets">
+          <button class="preset-btn" type="button" data-timeout="5 min">5m</button>
+          <button class="preset-btn" type="button" data-timeout="10 min">10m</button>
+          <button class="preset-btn" type="button" data-timeout="20 min">20m</button>
+          <button class="preset-btn" type="button" data-timeout="30 min">30m</button>
+          <button class="preset-btn" type="button" data-timeout="60 min">60m</button>
+        </div>
+
+        <form id="timeoutForm" class="timeout-form" autocomplete="off">
+          <input id="timeoutInput" class="text-input" type="text" placeholder="e.g. 15 min or 45 sec" aria-label="Custom idle timeout">
+          <button class="secondary-btn" type="submit">Save</button>
+        </form>
+      </section>
+
+      <details>
+        <summary>Security &amp; Registered Devices</summary>
+        <div class="details-body">
+          <p id="deviceCountText">Registered devices: 0</p>
+          <ul id="deviceList" class="device-list"></ul>
+          <p>Sessions automatically lock after 5 minutes of inactivity or when the app closes.</p>
+          <button id="addDeviceBtn" class="secondary-btn" type="button">Register Another Device</button>
+        </div>
+      </details>
+    </div>
+
+    <p id="statusBanner" class="status-banner" role="status" aria-live="polite"></p>
+  </main>
+
+  <script nonce="{{NONCE}}">
+    (function () {
+      'use strict';
+
+      var supportsNativeSwitch = 'switch' in HTMLInputElement.prototype;
+      var switches = document.querySelectorAll('input[type="checkbox"][switch]');
+      if (!supportsNativeSwitch) {
+        for (var i = 0; i < switches.length; i++) {
+          switches[i].classList.add('switch-fallback');
+        }
+      }
+
+      var loadingView = document.getElementById('loadingView');
+      var setupView = document.getElementById('setupView');
+      var lockView = document.getElementById('lockView');
+      var dashboardView = document.getElementById('dashboardView');
+
+      var setupTokenInput = document.getElementById('setupTokenInput');
+      var deviceLabelInput = document.getElementById('deviceLabelInput');
+      var registerPhoneBtn = document.getElementById('registerPhoneBtn');
+      var switchToUnlockBtn = document.getElementById('switchToUnlockBtn');
+      var unlockBtn = document.getElementById('unlockBtn');
+
+      var hostTitle = document.getElementById('hostTitle');
+      var connPill = document.getElementById('connPill');
+      var connText = document.getElementById('connText');
+      var minerPill = document.getElementById('minerPill');
+      var minerText = document.getElementById('minerText');
+      var lockSessionBtn = document.getElementById('lockSessionBtn');
+      var displayStateText = document.getElementById('displayStateText');
+      var sleepToggleBtn = document.getElementById('sleepToggleBtn');
+      var sleepBtnLabel = document.getElementById('sleepBtnLabel');
+      var sleepBtnSub = document.getElementById('sleepBtnSub');
+      var lockToggle = document.getElementById('lockToggle');
+      var autoSleepToggle = document.getElementById('autoSleepToggle');
+      var idleReadout = document.getElementById('idleReadout');
+      var timeoutForm = document.getElementById('timeoutForm');
+      var timeoutInput = document.getElementById('timeoutInput');
+      var presetBtns = document.querySelectorAll('.preset-btn');
+      var deviceCountText = document.getElementById('deviceCountText');
+      var deviceList = document.getElementById('deviceList');
+      var addDeviceBtn = document.getElementById('addDeviceBtn');
+      var statusBanner = document.getElementById('statusBanner');
+
+      var pollTimer = null;
+      var busy = false;
+      var currentStatus = null;
+      var authState = { hasPasskeys: false, verified: false, rpId: '', deviceCount: 0, devices: [] };
+      var bannerTimer = null;
+      var reauthAbort = new AbortController();
+
+      // Extract ?setup=<token> once and strip immediately from address bar / history
+      var initialParams = new URLSearchParams(location.search);
+      var setupTokenFromUrl = initialParams.get('setup') || '';
+      if (setupTokenFromUrl) {
+        setupTokenInput.value = setupTokenFromUrl;
+        try {
+          history.replaceState(null, '', '/');
+        } catch (e) {}
+      }
+
+      function setBanner(msg, kind) {
+        if (bannerTimer) {
+          clearTimeout(bannerTimer);
+          bannerTimer = null;
+        }
+        statusBanner.textContent = msg || '';
+        statusBanner.className = 'status-banner' + (kind ? ' ' + kind : '');
+        if (msg) {
+          bannerTimer = setTimeout(function () {
+            statusBanner.textContent = '';
+            statusBanner.className = 'status-banner';
+          }, 4500);
+        }
+      }
+
+      function showView(name) {
+        loadingView.classList.add('hidden');
+        setupView.classList.add('hidden');
+        lockView.classList.add('hidden');
+        dashboardView.classList.add('hidden');
+        if (name === 'setup') setupView.classList.remove('hidden');
+        else if (name === 'lock') lockView.classList.remove('hidden');
+        else if (name === 'dashboard') dashboardView.classList.remove('hidden');
+        else loadingView.classList.remove('hidden');
+      }
+
+      function stopPolling() {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+
+      function startPolling() {
+        stopPolling();
+        pollTimer = setInterval(fetchStatus, 3000);
+      }
+
+      // Base64URL helpers (used only if parseCreationOptionsFromJSON/parseRequestOptionsFromJSON are unavailable)
+      function b64urlToBuf(s) {
+        var b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        var bin = atob(b64);
+        var arr = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        return arr;
+      }
+
+      function bufToB64url(buf) {
+        var bytes = new Uint8Array(buf);
+        var bin = '';
+        for (var i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+
+      function parseCreationOpts(json) {
+        if (typeof PublicKeyCredential.parseCreationOptionsFromJSON === 'function') {
+          return PublicKeyCredential.parseCreationOptionsFromJSON(json);
+        }
+        var opts = Object.assign({}, json);
+        opts.challenge = b64urlToBuf(json.challenge);
+        opts.user = Object.assign({}, json.user, { id: b64urlToBuf(json.user.id) });
+        if (Array.isArray(json.excludeCredentials)) {
+          opts.excludeCredentials = json.excludeCredentials.map(function (c) {
+            return Object.assign({}, c, { id: b64urlToBuf(c.id) });
+          });
+        }
+        return opts;
+      }
+
+      function parseRequestOpts(json) {
+        if (typeof PublicKeyCredential.parseRequestOptionsFromJSON === 'function') {
+          return PublicKeyCredential.parseRequestOptionsFromJSON(json);
+        }
+        var opts = Object.assign({}, json);
+        opts.challenge = b64urlToBuf(json.challenge);
+        if (Array.isArray(json.allowCredentials)) {
+          opts.allowCredentials = json.allowCredentials.map(function (c) {
+            return Object.assign({}, c, { id: b64urlToBuf(c.id) });
+          });
+        }
+        return opts;
+      }
+
+      function serializeCredential(cred) {
+        if (typeof cred.toJSON === 'function') return cred.toJSON();
+        var r = cred.response;
+        var out = {
+          id: cred.id,
+          rawId: bufToB64url(cred.rawId),
+          type: cred.type,
+          clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {},
+          response: {
+            clientDataJSON: bufToB64url(r.clientDataJSON)
+          }
+        };
+        if (r.attestationObject) {
+          out.response.attestationObject = bufToB64url(r.attestationObject);
+          if (typeof r.getTransports === 'function') out.response.transports = r.getTransports();
+        } else {
+          out.response.authenticatorData = bufToB64url(r.authenticatorData);
+          out.response.signature = bufToB64url(r.signature);
+          if (r.userHandle) out.response.userHandle = bufToB64url(r.userHandle);
+        }
+        return out;
+      }
+
+      function renderDevices(list) {
+        while (deviceList.firstChild) deviceList.removeChild(deviceList.firstChild);
+        var arr = Array.isArray(list) ? list : [];
+        deviceCountText.textContent = 'Registered devices: ' + arr.length;
+        for (var i = 0; i < arr.length; i++) {
+          var li = document.createElement('li');
+          li.textContent = arr[i].deviceName || 'Registered Phone';
+          deviceList.appendChild(li);
+        }
+      }
+
+      function formatDuration(sec) {
+        var s = Math.max(0, Math.floor(sec || 0));
+        if (s < 60) return s + 's';
+        var m = Math.floor(s / 60);
+        var rem = s % 60;
+        if (m < 60) return m + 'm ' + rem + 's';
+        var h = Math.floor(m / 60);
+        return h + 'h ' + (m % 60) + 'm';
+      }
+
+      function renderStatus(data) {
+        currentStatus = data;
+        connPill.className = 'pill ok';
+        connText.textContent = 'Connected';
+        if (data.host) hostTitle.textContent = data.host;
+
+        if (data.minerRunning) {
+          minerPill.className = 'pill ok';
+          minerText.textContent = 'Mining';
+        } else {
+          minerPill.className = 'pill';
+          minerText.textContent = 'Not Mining';
+        }
+
+        var sleeping = Boolean(data.sleeping);
+        var locked = Boolean(data.locked);
+        var lockPref = Boolean(data.lockOnRemoteSleep);
+
+        if (sleeping && locked) displayStateText.textContent = 'Asleep (Locked)';
+        else if (sleeping) displayStateText.textContent = 'Asleep';
+        else if (locked) displayStateText.textContent = 'Locked (Display On)';
+        else displayStateText.textContent = 'Awake';
+
+        if (sleeping) {
+          sleepToggleBtn.classList.add('is-sleeping');
+          sleepBtnLabel.textContent = 'Wake Display';
+          sleepBtnSub.textContent = locked
+            ? 'Monitors asleep (Windows locked - tap to wake)'
+            : 'Monitors asleep - tap to wake';
+        } else {
+          sleepToggleBtn.classList.remove('is-sleeping');
+          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnSub.textContent = lockPref
+            ? 'Locks Windows and turns off monitors'
+            : 'Turns off monitors without locking';
+        }
+
+        lockToggle.checked = lockPref;
+        autoSleepToggle.checked = Boolean(data.autoSleepEnabled);
+        idleReadout.textContent = 'Idle: ' + formatDuration(data.idleSeconds) + ' / ' + (data.timeText || '--');
+
+        for (var i = 0; i < presetBtns.length; i++) {
+          var p = presetBtns[i].getAttribute('data-timeout');
+          if (p === data.timeText) presetBtns[i].classList.add('active');
+          else presetBtns[i].classList.remove('active');
+        }
+      }
+
+      function handleUnauthorized() {
+        stopPolling();
+        currentStatus = null;
+        showView(authState.hasPasskeys ? 'lock' : 'setup');
+        setBanner('Verification expired. Unlock with biometrics.', 'error');
+      }
+
+      function fetchAuthState() {
+        return fetch('/auth/state', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (state) {
+            authState = state;
+            renderDevices(state.devices || []);
+            if (state.verified) {
+              showView('dashboard');
+              fetchStatus();
+              startPolling();
+            } else if (!state.hasPasskeys || setupTokenFromUrl) {
+              switchToUnlockBtn.classList.toggle('hidden', !state.hasPasskeys);
+              showView('setup');
+              stopPolling();
+            } else {
+              showView('lock');
+              stopPolling();
+            }
+          })
+          .catch(function () {
+            showView('lock');
+            setBanner('Could not reach PC gateway.', 'error');
+          });
+      }
+
+      function fetchStatus() {
+        if (document.hidden || busy || !authState.verified) return;
+        fetch('/api/status', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (res) {
+            if (res.status === 401) {
+              authState.verified = false;
+              handleUnauthorized();
+              return null;
+            }
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            if (data) renderStatus(data);
+          })
+          .catch(function () {
+            connPill.className = 'pill err';
+            connText.textContent = 'Reconnecting';
+          });
+      }
+
+      function sendAction(path, bodyObj, successMsg) {
+        if (busy) return;
+        busy = true;
+        sleepToggleBtn.disabled = true;
+        fetch(path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyObj || {})
+        })
+          .then(function (res) {
+            if (res.status === 401) {
+              authState.verified = false;
+              handleUnauthorized();
+              return null;
+            }
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            if (data) {
+              renderStatus(data);
+              if (successMsg) setBanner(successMsg, 'success');
+            }
+          })
+          .catch(function () {
+            connPill.className = 'pill err';
+            connText.textContent = 'Reconnecting';
+            setBanner('Could not reach PC', 'error');
+          })
+          .finally(function () {
+            busy = false;
+            sleepToggleBtn.disabled = false;
+          });
+      }
+
+      async function registerPhone() {
+        if (!window.PublicKeyCredential) {
+          setBanner('Biometric passkeys are not supported on this browser.', 'error');
+          return;
+        }
+        registerPhoneBtn.disabled = true;
+        try {
+          if (typeof PublicKeyCredential.getClientCapabilities === 'function') {
+            var caps = await PublicKeyCredential.getClientCapabilities();
+            if (caps && caps.passkeyPlatformAuthenticator === false) {
+              setBanner('This device does not support platform biometrics.', 'error');
+              return;
+            }
+          }
+
+          var tokenVal = (setupTokenInput.value || '').trim();
+          var labelVal = (deviceLabelInput.value || 'My Phone').trim();
+
+          var optRes = await fetch('/auth/register/options', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ setupToken: tokenVal, deviceName: labelVal })
+          });
+          if (!optRes.ok) {
+            var errData = await optRes.json().catch(function () { return {}; });
+            setBanner(errData.error || 'Setup token rejected.', 'error');
+            return;
+          }
+          var optionsJSON = await optRes.json();
+          var publicKey = parseCreationOpts(optionsJSON);
+
+          var credential;
+          try {
+            credential = await navigator.credentials.create({ publicKey: publicKey });
+          } catch (err) {
+            if (err && err.name === 'InvalidStateError') {
+              setBanner('This device is already registered.', 'error');
+            } else if (err && err.name === 'SecurityError') {
+              setBanner('Domain or HTTPS mismatch error.', 'error');
+            } else if (err && err.name === 'NotAllowedError') {
+              setBanner('Biometric registration cancelled.', 'error');
+            } else {
+              setBanner('Could not create passkey.', 'error');
+            }
+            return;
+          }
+
+          var encoded = serializeCredential(credential);
+          try {
+            var verifyRes = await fetch('/auth/register/verify', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ setupToken: tokenVal, deviceName: labelVal, credential: encoded })
+            });
+            if (!verifyRes.ok) {
+              if (PublicKeyCredential.signalUnknownCredential) {
+                await PublicKeyCredential.signalUnknownCredential({
+                  rpId: publicKey.rp.id,
+                  credentialId: encoded.id
+                });
+              }
+              var verr = await verifyRes.json().catch(function () { return {}; });
+              setBanner(verr.error || 'Biometric registration verification failed.', 'error');
+              return;
+            }
+          } catch (netErr) {
+            if (PublicKeyCredential.signalUnknownCredential) {
+              await PublicKeyCredential.signalUnknownCredential({
+                rpId: publicKey.rp.id,
+                credentialId: encoded.id
+              });
+            }
+            setBanner('Network error verifying passkey.', 'error');
+            return;
+          }
+
+          setupTokenFromUrl = '';
+          setupTokenInput.value = '';
+          setBanner('Phone registered and verified.', 'success');
+          await fetchAuthState();
+        } finally {
+          registerPhoneBtn.disabled = false;
+        }
+      }
+
+      async function unlockWithBiometrics() {
+        if (!window.PublicKeyCredential) {
+          setBanner('Biometric passkeys are not supported on this browser.', 'error');
+          return;
+        }
+        unlockBtn.disabled = true;
+        try {
+          reauthAbort.abort();
+          reauthAbort = new AbortController();
+
+          var optRes = await fetch('/auth/login/options', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}'
+          });
+          if (!optRes.ok) {
+            setBanner('No registered phone found. Use setup link.', 'error');
+            return;
+          }
+          var optionsJSON = await optRes.json();
+          var publicKey = parseRequestOpts(optionsJSON);
+
+          var credential;
+          try {
+            credential = await navigator.credentials.get({
+              publicKey: publicKey,
+              signal: reauthAbort.signal
+            });
+          } catch (err) {
+            if (err && err.name === 'NotAllowedError') {
+              setBanner('Verification cancelled.', 'error');
+            } else {
+              setBanner('Biometric verification failed.', 'error');
+            }
+            return;
+          }
+
+          if (!credential) return;
+          var encoded = serializeCredential(credential);
+          var verifyRes = await fetch('/auth/login/verify', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential: encoded })
+          });
+
+          if (verifyRes.ok) {
+            setBanner('Unlocked.', 'success');
+            await fetchAuthState();
+          } else {
+            if (verifyRes.status === 404 && PublicKeyCredential.signalUnknownCredential) {
+              await PublicKeyCredential.signalUnknownCredential({
+                rpId: publicKey.rpId,
+                credentialId: encoded.id
+              });
+            }
+            var errData = await verifyRes.json().catch(function () { return {}; });
+            setBanner(errData.error || 'Verification rejected.', 'error');
+          }
+        } finally {
+          unlockBtn.disabled = false;
+        }
+      }
+
+      registerPhoneBtn.addEventListener('click', registerPhone);
+      unlockBtn.addEventListener('click', unlockWithBiometrics);
+      switchToUnlockBtn.addEventListener('click', function () {
+        setupTokenFromUrl = '';
+        showView('lock');
+      });
+
+      addDeviceBtn.addEventListener('click', function () {
+        switchToUnlockBtn.classList.remove('hidden');
+        showView('setup');
+      });
+
+      lockSessionBtn.addEventListener('click', function () {
+        fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' })
+          .finally(function () {
+            authState.verified = false;
+            stopPolling();
+            currentStatus = null;
+            showView('lock');
+            setBanner('Locked.', 'success');
+          });
+      });
+
+      sleepToggleBtn.addEventListener('click', function () {
+        var wasSleeping = currentStatus && currentStatus.sleeping;
+        sendAction('/api/toggle-sleep', { lock: lockToggle.checked }, wasSleeping ? 'Waking displays' : 'Entering sleep mode');
+      });
+
+      lockToggle.addEventListener('change', function () {
+        sendAction('/api/lock-pref', { lockOnRemoteSleep: lockToggle.checked }, lockToggle.checked ? 'Will lock Windows on sleep' : 'Will keep Windows unlocked on sleep');
+      });
+
+      autoSleepToggle.addEventListener('change', function () {
+        sendAction('/api/toggle-autosleep', {}, autoSleepToggle.checked ? 'Auto Sleep enabled' : 'Auto Sleep disabled');
+      });
+
+      for (var j = 0; j < presetBtns.length; j++) {
+        presetBtns[j].addEventListener('click', function (ev) {
+          var val = ev.currentTarget.getAttribute('data-timeout');
+          sendAction('/api/timeout', { timeText: val }, 'Timeout set to ' + val);
+        });
+      }
+
+      timeoutForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var val = (timeoutInput.value || '').trim();
+        if (!val) return;
+        sendAction('/api/timeout', { timeText: val }, 'Timeout updated');
+        timeoutInput.value = '';
+      });
+
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && authState.verified) fetchStatus();
+      });
+
+      fetchAuthState();
+    })();
+  </script>
+</body>
+</html>

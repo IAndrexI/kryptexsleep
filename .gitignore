@@ -6,3 +6,10 @@ stdout.log
 config.json
 prev-powerplan.txt
 phone-remote-urls.txt
+tunnel-config.json
+phone-gateway/node_modules/
+phone-gateway/passkeys.json
+phone-gateway/gateway.pid
+phone-gateway/cloudflared.pid
+phone-gateway/gateway.log
+phone-gateway/cloudflared.log
