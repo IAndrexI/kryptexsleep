@@ -56,7 +56,35 @@ If you prefer to perform each step manually:
 - Phone Remote Control (Permanent HTTPS with Biometric Passkey Verification):
   - Includes a built-in loopback HTTP server on port `8765` paired with a Node.js WebAuthn Passkey gateway (`phone-gateway/server.mjs`) on `127.0.0.1:8766` exposed over a dedicated Cloudflare Tunnel (`https://sleep.protutech.vip`).
   - Requires phone biometric verification (fingerprint or face unlock via WebAuthn Passkey, `userVerification: "required"`) before displaying status or allowing any sleep/wake control. Sessions expire automatically after 5 minutes of inactivity or when the app closes.
+  - Dedicated 1-button `Sleep Now` and `Wake Display` controls with single-press disable locking: while awake, `Wake Display` is disabled; while asleep, `Sleep Now` is disabled. Each tapped button stays disabled until the opposite state is confirmed and re-enables with a retry prompt only on error or state mismatch.
+  - Uses `WM_POWERBROADCAST` display-state synchronization so the phone UI accurately reports asleep/awake status even after an overlay restart.
   - To register your phone once, open `https://sleep.protutech.vip/?setup=<remoteToken>` (token is stored locally in `config.json`) and tap **Register Phone (Fingerprint / Face)**.
   - After pairing, open `https://sleep.protutech.vip` and tap **Add to Home Screen** for an app icon.
   - Auto-starts on Windows login via `run-phone-gateway.vbs`.
   - For optional LAN-only access without Cloudflare Tunnel, run `Setup-PhoneRemote.bat` once (as Administrator) and `Open-PhoneRemote.bat` for local pairing links.
+
+---
+
+## Repository File List
+
+- `KryptexOverlay.ps1` - Main WPF title-bar companion, idle/media guard, Raw Input keyboard-only wake handler, and embedded loopback HTTP server (`8765`).
+- `KryptexAutoSleep.ps1` - Core auto-sleep script.
+- `install.ps1` - 1-step installer and updater (`%LOCALAPPDATA%\KryptexAutoSleep`).
+- `run-overlay.vbs` / `run-background.vbs` / `run-phone-gateway.vbs` - Silent background launchers.
+- `start.bat` / `stop.bat` / `SleepNow.bat` - Start, stop (overlay + phone gateway), and manual sleep helpers.
+- `install_startup.bat` / `uninstall_startup.bat` - Manage Windows Startup shortcuts.
+- `Fix-HardwareWakeAndKeyboard.ps1` / `Fix-HardwareWakeAndKeyboard.bat` - Self-elevating script enforcing keyboard-only S3 wake, disabled Fast Startup, and USB keyboard power stability.
+- `phone-gateway/server.mjs` - Node.js WebAuthn Passkey biometric gateway (`127.0.0.1:8766`) powered by `@simplewebauthn/server`.
+- `phone-gateway/public/app.html` - Biometric phone remote UI with dedicated 1-button `Sleep Now` and `Wake Display`.
+- `phone-gateway/package.json` / `phone-gateway/package-lock.json` - Gateway Node.js dependencies.
+- `start-phone-gateway.ps1` - Starts the biometric gateway and dedicated Cloudflare Tunnel.
+- `phone-ui.html` - Optional LAN/Tailscale phone remote UI served directly from port `8765`.
+- `Setup-PhoneRemote.ps1` / `Setup-PhoneRemote.bat` / `Open-PhoneRemote.bat` - Optional local firewall setup and pairing link helpers.
+- `assets/branding/` - Application logo assets (`logo.svg`, `logo.png`, `logo.ico`).
+- `CHANGELOG.md` - Detailed history of updates and fixes.
+
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the full release and fix history.
