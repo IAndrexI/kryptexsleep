@@ -7,6 +7,7 @@
 # - DPMS Display standby (monitors sleep, GPUs continue mining at 100% capacity)
 # - Real-idle detection: filtered mouse cursor displacement (> 8px) & passive keyboard Raw Input
 # - Keyboard-only wake from sleep (mouse bumps/clicks do not wake display; auto re-sleeps if woken without keypress)
+# - Embedded Phone Remote HTTP server & PWA (LAN + Tailscale) on port 8765 with token auth
 # - Global hotkeys: [Win + Shift + L] and [Ctrl + Alt + L]
 # - Windows Lock detection: automatically sleeps screens on Win+L (SessionSwitch)
 
@@ -28,15 +29,22 @@ function Write-Log ($msg) {
 }
 
 try {
-    if (-not ([System.Management.Automation.PSTypeName]'Win32KryptexBoundV7').Type) {
+    if (-not ([System.Management.Automation.PSTypeName]'Win32KryptexBoundV8').Type) {
         Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
-public class Win32KryptexBoundV7 {
+public class Win32KryptexBoundV8 {
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x; public int y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 
@@ -343,6 +351,509 @@ public class Win32KryptexBoundV7 {
         });
     }
 
+    // ---- Programmatic Monitor Wake (SendInput + SC_MONITORPOWER + SetThreadExecutionState) ----
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT {
+        public uint type;
+        public MOUSEINPUT mi;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    public static void WakeScreen(IntPtr ourHwnd) {
+        ScreenSleeping = false;
+        long now = NowMs();
+        LastKeyPressMs = now;
+        lastActivityMs = now;
+        wakeStabilizeUntilMs = now + 3000;
+
+        try {
+            INPUT[] inputs = new INPUT[2];
+            inputs[0].type = 0; // INPUT_MOUSE
+            inputs[0].mi.dx = 0;
+            inputs[0].mi.dy = 1;
+            inputs[0].mi.dwFlags = 0x0001; // MOUSEEVENTF_MOVE
+            inputs[1].type = 0;
+            inputs[1].mi.dx = 0;
+            inputs[1].mi.dy = -1;
+            inputs[1].mi.dwFlags = 0x0001;
+            SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+        } catch {}
+
+        try {
+            if (ourHwnd != IntPtr.Zero) {
+                DefWindowProc(ourHwnd, 0x0112, (IntPtr)0xF170, (IntPtr)(-1));
+            }
+        } catch {}
+
+        try {
+            SetThreadExecutionState(0x00000003); // ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        } catch {}
+    }
+
+    // ---- Embedded Thread-Safe Phone Remote HTTP Server (TcpListener, zero Admin/URLACL) ----
+    public class RemoteCommand {
+        public string Action;
+        public string Param;
+        public ManualResetEventSlim Done = new ManualResetEventSlim(false);
+    }
+
+    public static ConcurrentQueue<RemoteCommand> RemoteQueue = new ConcurrentQueue<RemoteCommand>();
+    public static volatile string RemoteStatusJson = "{}";
+    public static volatile string RemoteToken = "";
+    public static volatile string PhoneUiPath = "";
+    public static volatile string PairUrlsJson = "{}";
+    public static volatile string RemoteServerError = "";
+
+    private static TcpListener remoteListener = null;
+    private static Thread remoteThread = null;
+    private static volatile bool remoteRunning = false;
+
+    public static string GenerateRandomToken() {
+        byte[] bytes = new byte[18];
+        using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) {
+            rng.GetBytes(bytes);
+        }
+        return Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+    }
+
+    private static string GenerateNonce() {
+        byte[] bytes = new byte[16];
+        using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) {
+            rng.GetBytes(bytes);
+        }
+        return Convert.ToBase64String(bytes);
+    }
+
+    private static bool FixedTimeEquals(string a, string b) {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        byte[] ba = Encoding.UTF8.GetBytes(a);
+        byte[] bb = Encoding.UTF8.GetBytes(b);
+        int diff = ba.Length ^ bb.Length;
+        int len = Math.Min(ba.Length, bb.Length);
+        for (int i = 0; i < len; i++) {
+            diff |= ba[i] ^ bb[i];
+        }
+        return diff == 0;
+    }
+
+    private static string JsonEscape(string s) {
+        if (s == null) return "";
+        return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n").Replace("<", "\\u003c").Replace(">", "\\u003e");
+    }
+
+    private static string HtmlEncode(string s) {
+        if (string.IsNullOrEmpty(s)) return "";
+        return WebUtility.HtmlEncode(s);
+    }
+
+    public static bool StartRemoteServer(int port, string token, string uiHtmlPath) {
+        StopRemoteServer();
+        RemoteToken = token ?? "";
+        PhoneUiPath = uiHtmlPath ?? "";
+        RemoteServerError = "";
+
+        try {
+            remoteListener = new TcpListener(IPAddress.Any, port);
+            remoteListener.Start();
+            remoteRunning = true;
+        } catch (Exception ex) {
+            RemoteServerError = ex.Message;
+            remoteListener = null;
+            remoteRunning = false;
+            return false;
+        }
+
+        remoteThread = new Thread(() => {
+            while (remoteRunning) {
+                try {
+                    TcpClient client = remoteListener.AcceptTcpClient();
+                    ThreadPool.QueueUserWorkItem(_ => HandleRemoteClient(client));
+                } catch {
+                    if (!remoteRunning) break;
+                    Thread.Sleep(50);
+                }
+            }
+        });
+        remoteThread.IsBackground = true;
+        remoteThread.Start();
+        return true;
+    }
+
+    public static void StopRemoteServer() {
+        remoteRunning = false;
+        try {
+            if (remoteListener != null) {
+                remoteListener.Stop();
+                remoteListener = null;
+            }
+        } catch {}
+    }
+
+    private static Dictionary<string, string> ParseQueryString(string query) {
+        Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(query)) return map;
+        string q = query.StartsWith("?") ? query.Substring(1) : query;
+        foreach (string part in q.Split('&')) {
+            if (string.IsNullOrEmpty(part)) continue;
+            int idx = part.IndexOf('=');
+            if (idx > 0) {
+                string k = Uri.UnescapeDataString(part.Substring(0, idx).Replace('+', ' '));
+                string v = Uri.UnescapeDataString(part.Substring(idx + 1).Replace('+', ' '));
+                map[k] = v;
+            } else {
+                map[Uri.UnescapeDataString(part.Replace('+', ' '))] = "";
+            }
+        }
+        return map;
+    }
+
+    private static string ExtractCookie(string cookieHeader, string name) {
+        if (string.IsNullOrEmpty(cookieHeader)) return "";
+        foreach (string part in cookieHeader.Split(';')) {
+            string trimmed = part.Trim();
+            int idx = trimmed.IndexOf('=');
+            if (idx > 0) {
+                string k = trimmed.Substring(0, idx).Trim();
+                if (string.Equals(k, name, StringComparison.Ordinal)) {
+                    return trimmed.Substring(idx + 1).Trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static string ExtractJsonStringField(string json, string field) {
+        if (string.IsNullOrEmpty(json)) return "";
+        Match m = Regex.Match(json, "\"" + Regex.Escape(field) + "\"\\s*:\\s*\"([^\"]*)\"", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : "";
+    }
+
+    private static string ExtractJsonBoolField(string json, string field) {
+        if (string.IsNullOrEmpty(json)) return "";
+        Match m = Regex.Match(json, "\"" + Regex.Escape(field) + "\"\\s*:\\s*(true|false)", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value.ToLowerInvariant() : "";
+    }
+
+    private static void SendHttpResponse(NetworkStream stream, int statusCode, string statusText, string contentType, string body, List<string> extraHeaders) {
+        byte[] bodyBytes = Encoding.UTF8.GetBytes(body ?? "");
+        StringBuilder sb = new StringBuilder();
+        sb.Append("HTTP/1.1 ").Append(statusCode).Append(' ').Append(statusText).Append("\r\n");
+        sb.Append("Content-Type: ").Append(contentType).Append("\r\n");
+        sb.Append("Content-Length: ").Append(bodyBytes.Length).Append("\r\n");
+        sb.Append("X-Content-Type-Options: nosniff\r\n");
+        sb.Append("X-Frame-Options: DENY\r\n");
+        sb.Append("Referrer-Policy: no-referrer\r\n");
+        sb.Append("Permissions-Policy: camera=(), geolocation=(), microphone=()\r\n");
+        sb.Append("Cross-Origin-Resource-Policy: same-origin\r\n");
+        sb.Append("Cache-Control: no-store\r\n");
+        sb.Append("Connection: close\r\n");
+        if (extraHeaders != null) {
+            foreach (string h in extraHeaders) {
+                sb.Append(h).Append("\r\n");
+            }
+        }
+        sb.Append("\r\n");
+        byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
+        stream.Write(headerBytes, 0, headerBytes.Length);
+        if (bodyBytes.Length > 0) {
+            stream.Write(bodyBytes, 0, bodyBytes.Length);
+        }
+        stream.Flush();
+    }
+
+    private static string BuildCspHeader(string nonce) {
+        return "Content-Security-Policy: default-src 'self'; script-src 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    }
+
+    private static string BuildLoginHtml(string nonce, bool badToken) {
+        string errHtml = badToken ? "<p class=\"err\">Invalid access token. Try again or use the pairing link from your PC.</p>" : "";
+        return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
+            + "<meta name=\"color-scheme\" content=\"dark light\">"
+            + "<title>Kryptex Sleep - Pair Phone</title>"
+            + "<style>:root{color-scheme:dark light;background:#0d0f14;color:#eef1f7;font-family:system-ui,-apple-system,sans-serif;}"
+            + "body{margin:0;min-block-size:100dvh;display:flex;align-items:center;justify-content:center;padding:1.25rem;}"
+            + ".card{inline-size:100%;max-inline-size:24rem;background:#15171f;border:1px solid #2a2f3f;border-radius:14px;padding:1.25rem;display:flex;flex-direction:column;gap:0.9rem;}"
+            + "h1{margin:0;font-size:1.25rem;}p{margin:0;color:#9aa2b5;font-size:0.9rem;}.err{color:#ff5252;font-weight:600;}"
+            + "input{min-block-size:48px;border-radius:10px;border:1px solid #2a2f3f;background:#0d0f14;color:#eef1f7;padding:0.5rem 0.75rem;font-size:1rem;inline-size:100%;box-sizing:border-box;}"
+            + "button{min-block-size:48px;border-radius:10px;border:0;background:#00e676;color:#062112;font-size:1rem;font-weight:700;cursor:pointer;}</style>"
+            + "</head><body><main class=\"card\"><h1>Kryptex Sleep</h1>"
+            + "<p>Open the pairing link from Open-PhoneRemote.bat on your PC, or enter the access token below.</p>"
+            + errHtml
+            + "<form method=\"POST\" action=\"/auth\" style=\"display:flex;flex-direction:column;gap:0.75rem;\">"
+            + "<input name=\"token\" type=\"password\" placeholder=\"Access token\" autocomplete=\"off\" required>"
+            + "<button type=\"submit\">Pair Device</button></form></main>"
+            + "<script nonce=\"" + nonce + "\"></script></body></html>";
+    }
+
+    private static string BuildPairHtml(string nonce) {
+        string json = PairUrlsJson ?? "{}";
+        string host = ExtractJsonStringField(json, "host");
+        string tsUrl = ExtractJsonStringField(json, "tailscaleUrl");
+        string lanUrl = ExtractJsonStringField(json, "lanUrl");
+        string tsToggle = ExtractJsonStringField(json, "tailscaleToggle");
+        string lanToggle = ExtractJsonStringField(json, "lanToggle");
+        string token = ExtractJsonStringField(json, "token");
+
+        StringBuilder sb = new StringBuilder();
+        sb.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
+        sb.Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+        sb.Append("<meta name=\"color-scheme\" content=\"dark light\">");
+        sb.Append("<title>Kryptex Sleep - Phone Pairing</title>");
+        sb.Append("<style>:root{color-scheme:dark light;background:#0d0f14;color:#eef1f7;font-family:system-ui,-apple-system,sans-serif;}");
+        sb.Append("body{margin:0;padding:2rem 1rem;display:flex;justify-content:center;}");
+        sb.Append(".wrap{inline-size:100%;max-inline-size:44rem;display:flex;flex-direction:column;gap:1rem;}");
+        sb.Append(".card{background:#15171f;border:1px solid #2a2f3f;border-radius:14px;padding:1.25rem;display:flex;flex-direction:column;gap:0.65rem;}");
+        sb.Append("h1,h2{margin:0;}p{margin:0;color:#9aa2b5;font-size:0.9rem;}");
+        sb.Append(".row{display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;}");
+        sb.Append("code{flex:1 1 20rem;min-inline-size:0;background:#0d0f14;border:1px solid #2a2f3f;border-radius:8px;padding:0.55rem 0.7rem;color:#00e676;overflow-wrap:anywhere;font-size:0.86rem;}");
+        sb.Append("button{min-block-size:40px;padding:0.4rem 0.9rem;border-radius:8px;border:0;background:#00e676;color:#062112;font-weight:700;cursor:pointer;}</style></head><body><main class=\"wrap\">");
+        sb.Append("<h1>Kryptex Sleep - Phone Pairing (").Append(HtmlEncode(host)).Append(")</h1>");
+        sb.Append("<p>This page is accessible only from this PC. Copy a link below to your phone browser and choose Add to Home Screen.</p>");
+
+        if (!string.IsNullOrEmpty(tsUrl)) {
+            sb.Append("<section class=\"card\"><h2>Tailscale URL (works anywhere)</h2>");
+            sb.Append("<div class=\"row\"><code id=\"u1\">").Append(HtmlEncode(tsUrl)).Append("</code><button type=\"button\" data-copy=\"u1\">Copy</button></div>");
+            sb.Append("<p>1-Tap POST Toggle Shortcut:</p>");
+            sb.Append("<div class=\"row\"><code id=\"u2\">").Append(HtmlEncode(tsToggle)).Append("</code><button type=\"button\" data-copy=\"u2\">Copy</button></div></section>");
+        }
+        if (!string.IsNullOrEmpty(lanUrl)) {
+            sb.Append("<section class=\"card\"><h2>Home Wi-Fi (LAN) URL</h2>");
+            sb.Append("<div class=\"row\"><code id=\"u3\">").Append(HtmlEncode(lanUrl)).Append("</code><button type=\"button\" data-copy=\"u3\">Copy</button></div>");
+            sb.Append("<p>1-Tap POST Toggle Shortcut:</p>");
+            sb.Append("<div class=\"row\"><code id=\"u4\">").Append(HtmlEncode(lanToggle)).Append("</code><button type=\"button\" data-copy=\"u4\">Copy</button></div></section>");
+        }
+        sb.Append("<section class=\"card\"><h2>Access Token (for X-Auth-Token header)</h2>");
+        sb.Append("<div class=\"row\"><code id=\"tok\">").Append(HtmlEncode(token)).Append("</code><button type=\"button\" data-copy=\"tok\">Copy</button></div></section>");
+        sb.Append("<script nonce=\"").Append(nonce).Append("\">");
+        sb.Append("document.querySelectorAll('button[data-copy]').forEach(function(b){b.addEventListener('click',function(){var el=document.getElementById(b.getAttribute('data-copy'));if(!el||!navigator.clipboard)return;navigator.clipboard.writeText(el.textContent).then(function(){var old=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=old;},1500);});});});");
+        sb.Append("</script></main></body></html>");
+        return sb.ToString();
+    }
+
+    private static void HandleRemoteClient(TcpClient client) {
+        using (client) {
+            try {
+                client.ReceiveTimeout = 4000;
+                client.SendTimeout = 4000;
+                NetworkStream stream = client.GetStream();
+
+                // Read headers up to 16 KB
+                List<byte> rawBytes = new List<byte>(1024);
+                byte[] tmp = new byte[1024];
+                int headerEnd = -1;
+                while (rawBytes.Count < 16384) {
+                    int n = stream.Read(tmp, 0, tmp.Length);
+                    if (n <= 0) break;
+                    for (int i = 0; i < n; i++) rawBytes.Add(tmp[i]);
+                    if (rawBytes.Count >= 4) {
+                        for (int i = Math.Max(0, rawBytes.Count - n - 3); i <= rawBytes.Count - 4; i++) {
+                            if (rawBytes[i] == 13 && rawBytes[i + 1] == 10 && rawBytes[i + 2] == 13 && rawBytes[i + 3] == 10) {
+                                headerEnd = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (headerEnd >= 0) break;
+                }
+                if (headerEnd < 0) return;
+
+                byte[] allInitial = rawBytes.ToArray();
+                string headerText = Encoding.ASCII.GetString(allInitial, 0, headerEnd);
+                string[] lines = headerText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+                if (lines.Length == 0) return;
+
+                string[] reqParts = lines[0].Split(' ');
+                if (reqParts.Length < 2) return;
+                string method = reqParts[0].ToUpperInvariant();
+                string rawTarget = reqParts[1];
+
+                string path = rawTarget;
+                string query = "";
+                int qIdx = rawTarget.IndexOf('?');
+                if (qIdx >= 0) {
+                    path = rawTarget.Substring(0, qIdx);
+                    query = rawTarget.Substring(qIdx);
+                }
+
+                Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 1; i < lines.Length; i++) {
+                    int colon = lines[i].IndexOf(':');
+                    if (colon > 0) {
+                        headers[lines[i].Substring(0, colon).Trim()] = lines[i].Substring(colon + 1).Trim();
+                    }
+                }
+
+                int contentLength = 0;
+                if (headers.ContainsKey("Content-Length")) {
+                    int.TryParse(headers["Content-Length"], out contentLength);
+                }
+                if (contentLength > 16384) {
+                    SendHttpResponse(stream, 413, "Payload Too Large", "application/json", "{\"error\":\"Payload too large\"}", null);
+                    return;
+                }
+
+                int bodyStart = headerEnd + 4;
+                int alreadyRead = allInitial.Length - bodyStart;
+                byte[] bodyBuf = new byte[Math.Max(0, contentLength)];
+                if (contentLength > 0) {
+                    int copyLen = Math.Min(alreadyRead, contentLength);
+                    if (copyLen > 0) Array.Copy(allInitial, bodyStart, bodyBuf, 0, copyLen);
+                    int offset = copyLen;
+                    while (offset < contentLength) {
+                        int n = stream.Read(bodyBuf, offset, contentLength - offset);
+                        if (n <= 0) break;
+                        offset += n;
+                    }
+                }
+                string body = contentLength > 0 ? Encoding.UTF8.GetString(bodyBuf) : "";
+
+                // Static PWA assets (no auth required)
+                if (method == "GET" && path == "/manifest.json") {
+                    string manifest = "{\"name\":\"Kryptex Sleep\",\"short_name\":\"Kryptex Sleep\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#0d0f14\",\"theme_color\":\"#0d0f14\",\"icons\":[{\"src\":\"/icon.svg\",\"sizes\":\"any\",\"type\":\"image/svg+xml\",\"purpose\":\"any maskable\"}]}";
+                    SendHttpResponse(stream, 200, "OK", "application/manifest+json; charset=utf-8", manifest, null);
+                    return;
+                }
+                if (method == "GET" && path == "/icon.svg") {
+                    string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 128 128\"><rect width=\"128\" height=\"128\" rx=\"28\" fill=\"#15171f\"/><rect x=\"4\" y=\"4\" width=\"120\" height=\"120\" rx=\"24\" fill=\"none\" stroke=\"#00e676\" stroke-width=\"6\"/><path d=\"M79 34a31 31 0 1 0 15 58 26 26 0 1 1-15-58z\" fill=\"#00e676\"/></svg>";
+                    SendHttpResponse(stream, 200, "OK", "image/svg+xml; charset=utf-8", svg, null);
+                    return;
+                }
+
+                // Loopback-only desktop pairing page
+                if (method == "GET" && path == "/pair") {
+                    IPEndPoint rep = client.Client.RemoteEndPoint as IPEndPoint;
+                    if (rep == null || !IPAddress.IsLoopback(rep.Address)) {
+                        SendHttpResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", "Forbidden: local PC only.", null);
+                        return;
+                    }
+                    string pairNonce = GenerateNonce();
+                    List<string> hdrs = new List<string> { BuildCspHeader(pairNonce) };
+                    SendHttpResponse(stream, 200, "OK", "text/html; charset=utf-8", BuildPairHtml(pairNonce), hdrs);
+                    return;
+                }
+
+                Dictionary<string, string> queryMap = ParseQueryString(query);
+                string queryToken = queryMap.ContainsKey("token") ? queryMap["token"] : "";
+                string headerToken = "";
+                if (headers.ContainsKey("X-Auth-Token")) headerToken = headers["X-Auth-Token"];
+                else if (headers.ContainsKey("Authorization") && headers["Authorization"].StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) {
+                    headerToken = headers["Authorization"].Substring(7).Trim();
+                }
+                string cookieToken = headers.ContainsKey("Cookie") ? ExtractCookie(headers["Cookie"], "kryptex_auth") : "";
+
+                bool queryValid = FixedTimeEquals(queryToken, RemoteToken);
+                bool isAuthed = queryValid || FixedTimeEquals(headerToken, RemoteToken) || FixedTimeEquals(cookieToken, RemoteToken);
+
+                // Exchange ?token= on GET / for HttpOnly cookie and redirect to clean URL
+                if (method == "GET" && path == "/" && queryValid) {
+                    List<string> hdrs = new List<string> {
+                        "Set-Cookie: kryptex_auth=" + RemoteToken + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000",
+                        "Location: /"
+                    };
+                    SendHttpResponse(stream, 302, "Found", "text/plain; charset=utf-8", "Redirecting...", hdrs);
+                    return;
+                }
+
+                if (method == "POST" && path == "/auth") {
+                    string submitted = "";
+                    if (headers.ContainsKey("Content-Type") && headers["Content-Type"].IndexOf("application/json", StringComparison.OrdinalIgnoreCase) >= 0) {
+                        submitted = ExtractJsonStringField(body, "token");
+                    } else {
+                        Dictionary<string, string> form = ParseQueryString(body);
+                        if (form.ContainsKey("token")) submitted = form["token"];
+                    }
+                    if (FixedTimeEquals(submitted, RemoteToken)) {
+                        List<string> hdrs = new List<string> {
+                            "Set-Cookie: kryptex_auth=" + RemoteToken + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000",
+                            "Location: /"
+                        };
+                        if (headers.ContainsKey("Accept") && headers["Accept"].IndexOf("application/json", StringComparison.OrdinalIgnoreCase) >= 0) {
+                            hdrs.RemoveAt(1);
+                            SendHttpResponse(stream, 200, "OK", "application/json; charset=utf-8", "{\"ok\":true}", hdrs);
+                        } else {
+                            SendHttpResponse(stream, 302, "Found", "text/plain; charset=utf-8", "OK", hdrs);
+                        }
+                    } else {
+                        string loginNonce = GenerateNonce();
+                        List<string> hdrs = new List<string> { BuildCspHeader(loginNonce) };
+                        SendHttpResponse(stream, 401, "Unauthorized", "text/html; charset=utf-8", BuildLoginHtml(loginNonce, true), hdrs);
+                    }
+                    return;
+                }
+
+                if (method == "GET" && path == "/") {
+                    string nonce = GenerateNonce();
+                    List<string> hdrs = new List<string> { BuildCspHeader(nonce) };
+                    if (!isAuthed) {
+                        SendHttpResponse(stream, 200, "OK", "text/html; charset=utf-8", BuildLoginHtml(nonce, false), hdrs);
+                        return;
+                    }
+                    if (string.IsNullOrEmpty(PhoneUiPath) || !File.Exists(PhoneUiPath)) {
+                        SendHttpResponse(stream, 500, "Internal Server Error", "text/plain; charset=utf-8", "phone-ui.html not found.", null);
+                        return;
+                    }
+                    string html = File.ReadAllText(PhoneUiPath, Encoding.UTF8).Replace("{{NONCE}}", nonce);
+                    SendHttpResponse(stream, 200, "OK", "text/html; charset=utf-8", html, hdrs);
+                    return;
+                }
+
+                // API Routes
+                bool isActionRoute = (path == "/api/toggle-sleep" || path == "/api/sleep" || path == "/api/wake"
+                    || path == "/api/toggle-autosleep" || path == "/api/lock-pref" || path == "/api/timeout");
+
+                if (path == "/api/status" || isActionRoute) {
+                    if (!isAuthed) {
+                        SendHttpResponse(stream, 401, "Unauthorized", "application/json; charset=utf-8", "{\"error\":\"Unauthorized\"}", null);
+                        return;
+                    }
+                    if (path == "/api/status") {
+                        if (method != "GET") {
+                            SendHttpResponse(stream, 405, "Method Not Allowed", "application/json; charset=utf-8", "{\"error\":\"Method Not Allowed\"}", new List<string> { "Allow: GET" });
+                            return;
+                        }
+                        SendHttpResponse(stream, 200, "OK", "application/json; charset=utf-8", RemoteStatusJson ?? "{}", null);
+                        return;
+                    }
+                    if (method != "POST") {
+                        SendHttpResponse(stream, 405, "Method Not Allowed", "application/json; charset=utf-8", "{\"error\":\"Method Not Allowed\"}", new List<string> { "Allow: POST" });
+                        return;
+                    }
+
+                    string action = path.Substring(5); // strip "/api/"
+                    string param = "";
+                    if (action == "toggle-sleep" || action == "sleep") {
+                        param = ExtractJsonBoolField(body, "lock");
+                    } else if (action == "lock-pref") {
+                        param = ExtractJsonBoolField(body, "lockOnRemoteSleep");
+                    } else if (action == "timeout") {
+                        param = ExtractJsonStringField(body, "timeText");
+                    }
+
+                    RemoteCommand cmd = new RemoteCommand { Action = action, Param = param };
+                    RemoteQueue.Enqueue(cmd);
+                    cmd.Done.Wait(1800);
+                    SendHttpResponse(stream, 200, "OK", "application/json; charset=utf-8", RemoteStatusJson ?? "{}", null);
+                    return;
+                }
+
+                SendHttpResponse(stream, 404, "Not Found", "application/json; charset=utf-8", "{\"error\":\"Not Found\"}", null);
+            } catch {}
+        }
+    }
+
     private static readonly Guid CLSID_MMDeviceEnumerator = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IID_IAudioSessionManager2 = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
 
@@ -627,9 +1138,9 @@ public class Win32KryptexBoundV7 {
 '@
     }
 
-    $curDesk = [Win32KryptexBoundV7]::GetCurrentDesktopName()
+    $curDesk = [Win32KryptexBoundV8]::GetCurrentDesktopName()
     if ($curDesk -and ($curDesk -ne "Default")) {
-        $newPid = [Win32KryptexBoundV7]::RelaunchOnDefaultDesktop($MyInvocation.MyCommand.Path, $script:baseDir)
+        $newPid = [Win32KryptexBoundV8]::RelaunchOnDefaultDesktop($MyInvocation.MyCommand.Path, $script:baseDir)
         Write-Log "Relaunched from isolated desktop '$curDesk' onto Winsta0\Default (PID: $newPid)."
         if ($newPid -gt 0) {
             try {
@@ -678,7 +1189,7 @@ public class Win32KryptexBoundV7 {
         # 2. Check Core Audio WASAPI Peak metering for browsers (Vivaldi, Chrome, Edge, Firefox, Brave, etc.)
         try {
             $activeApp = ""
-            if ([Win32KryptexBoundV7]::IsBrowserAudioAudible([ref]$activeApp)) {
+            if ([Win32KryptexBoundV8]::IsBrowserAudioAudible([ref]$activeApp)) {
                 return @{ IsPlaying = $true; Source = "Browser Audio: $activeApp" }
             }
         } catch {}
@@ -707,6 +1218,10 @@ public class Win32KryptexBoundV7 {
     $script:autoSleepEnabled = $true
     $script:timeInputText = "20 min"
     $script:idleThresholdSeconds = 1200
+    $script:remoteEnabled = $true
+    $script:remotePort = 8765
+    $script:remoteToken = ""
+    $script:lockOnRemoteSleep = $true
 
     if (Test-Path $script:configPath) {
         try {
@@ -714,6 +1229,10 @@ public class Win32KryptexBoundV7 {
             if ($cfg.timeText) { $script:timeInputText = $cfg.timeText }
             if ($cfg.seconds) { $script:idleThresholdSeconds = [int]$cfg.seconds }
             if ($cfg.PSObject.Properties['autoSleepEnabled']) { $script:autoSleepEnabled = [bool]$cfg.autoSleepEnabled }
+            if ($cfg.PSObject.Properties['remoteEnabled']) { $script:remoteEnabled = [bool]$cfg.remoteEnabled }
+            if ($cfg.PSObject.Properties['remotePort'] -and [int]$cfg.remotePort -gt 0) { $script:remotePort = [int]$cfg.remotePort }
+            if ($cfg.PSObject.Properties['remoteToken'] -and $cfg.remoteToken) { $script:remoteToken = [string]$cfg.remoteToken }
+            if ($cfg.PSObject.Properties['lockOnRemoteSleep']) { $script:lockOnRemoteSleep = [bool]$cfg.lockOnRemoteSleep }
         } catch {}
     }
 
@@ -723,8 +1242,17 @@ public class Win32KryptexBoundV7 {
                 timeText = $script:timeInputText
                 seconds = $script:idleThresholdSeconds
                 autoSleepEnabled = $script:autoSleepEnabled
+                remoteEnabled = $script:remoteEnabled
+                remotePort = $script:remotePort
+                remoteToken = $script:remoteToken
+                lockOnRemoteSleep = $script:lockOnRemoteSleep
             } | ConvertTo-Json | Set-Content -Path $script:configPath -Force
         } catch {}
+    }
+
+    if (-not $script:remoteToken) {
+        $script:remoteToken = [Win32KryptexBoundV8]::GenerateRandomToken()
+        Save-Config
     }
 
     $xaml = @"
@@ -898,7 +1426,7 @@ public class Win32KryptexBoundV7 {
 
             if (-not $alreadyMax) {
                 if ($cur) { Set-Content -Path $script:prevPlanFile -Value $cur -Force }
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setactive $high")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setactive $high")
                 $script:planSwitchedByUs = $true
                 $script:maxPerfSettingsApplied = $false
                 Write-Log "Max performance power plan engaged for sleep mode (network adapters untouched)."
@@ -908,13 +1436,13 @@ public class Win32KryptexBoundV7 {
 
             if (-not $script:maxPerfSettingsApplied) {
                 $script:maxPerfSettingsApplied = $true
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100")
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100")
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0")
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0")
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0")
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0")
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN 100")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PCIEXPRESS ASPM 0")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setacvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setdcvalueindex SCHEME_CURRENT 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0")
             }
         } catch { Write-Log "Max performance engage failed: $($_.Exception.Message)" }
     }
@@ -923,7 +1451,7 @@ public class Win32KryptexBoundV7 {
         try {
             if ($script:planSwitchedByUs -and (Test-Path $script:prevPlanFile)) {
                 $prev = (Get-Content $script:prevPlanFile -Raw).Trim()
-                if ($prev) { [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setactive $prev") }
+                if ($prev) { [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setactive $prev") }
                 Remove-Item $script:prevPlanFile -Force -ErrorAction SilentlyContinue
                 $script:planSwitchedByUs = $false
                 Write-Log "Previous power plan restored."
@@ -939,7 +1467,7 @@ public class Win32KryptexBoundV7 {
             $stalePrev = (Get-Content $script:prevPlanFile -Raw).Trim()
             $cur = Get-ActivePlanGuid
             if ($stalePrev -and $cur -and $stalePrev -ne $cur) {
-                [Win32KryptexBoundV7]::RunHiddenPowerCfg("/setactive $stalePrev")
+                [Win32KryptexBoundV8]::RunHiddenPowerCfg("/setactive $stalePrev")
             }
             Remove-Item $script:prevPlanFile -Force -ErrorAction SilentlyContinue
         } catch {}
@@ -959,15 +1487,15 @@ public class Win32KryptexBoundV7 {
         if (-not $script:isScreenOff) { return }
         if ($script:sleepStage -eq 1) {
             # Stage 1: Lock workstation, then wait 750ms for lock screen transition before turning monitors off once
-            $script:ignoreSessionLockUntilMs = [Win32KryptexBoundV7]::NowMs() + 5000
+            $script:ignoreSessionLockUntilMs = [Win32KryptexBoundV8]::NowMs() + 5000
             $script:isSessionLocked = $true
-            try { [Win32KryptexBoundV7]::LockWorkStation() | Out-Null } catch {}
+            try { [Win32KryptexBoundV8]::LockWorkStation() | Out-Null } catch {}
             $script:sleepStage = 2
             $script:sleepStepTimer.Interval = [TimeSpan]::FromMilliseconds(750)
             $script:sleepStepTimer.Start()
         } elseif ($script:sleepStage -eq 2) {
             $script:sleepStage = 0
-            [Win32KryptexBoundV7]::TurnScreenOff($script:ourHwnd)
+            [Win32KryptexBoundV8]::TurnScreenOff($script:ourHwnd)
         }
     })
 
@@ -975,8 +1503,8 @@ public class Win32KryptexBoundV7 {
     $script:reSleepTimer.Interval = [TimeSpan]::FromMilliseconds(250)
     $script:reSleepTimer.Add_Tick({
         $script:reSleepTimer.Stop()
-        $nowMs = [Win32KryptexBoundV7]::NowMs()
-        if ($script:isScreenOff -and (-not $script:isSessionLocked) -and (($nowMs - [Win32KryptexBoundV7]::LastKeyPressMs) -gt 1500)) {
+        $nowMs = [Win32KryptexBoundV8]::NowMs()
+        if ($script:isScreenOff -and (-not $script:isSessionLocked) -and (($nowMs - [Win32KryptexBoundV8]::LastKeyPressMs) -gt 1500)) {
             if (($nowMs - $script:lastReSleepWindowStartMs) -gt 30000) {
                 $script:reSleepCount = 0
                 $script:lastReSleepWindowStartMs = $nowMs
@@ -985,7 +1513,7 @@ public class Win32KryptexBoundV7 {
                 $script:reSleepCount++
                 $script:lastReSleepMs = $nowMs
                 Write-Log "Display woke without keypress (mouse/background). Putting display back to sleep."
-                [Win32KryptexBoundV7]::TurnScreenOff($script:ourHwnd)
+                [Win32KryptexBoundV8]::TurnScreenOff($script:ourHwnd)
             }
         }
     })
@@ -997,25 +1525,25 @@ public class Win32KryptexBoundV7 {
         $script:sleepStage = 0
         Write-Log "$reason. Resuming display."
         $script:isScreenOff = $false
-        [Win32KryptexBoundV7]::ForceSleepMode = $false
-        [Win32KryptexBoundV7]::NotifyDisplayResuming()
+        [Win32KryptexBoundV8]::ForceSleepMode = $false
+        [Win32KryptexBoundV8]::NotifyDisplayResuming()
         Exit-MaxPerformanceAsync
-        [Win32KryptexBoundV7]::ResetActivity()
-        $script:wakeGraceUntilMs = [Win32KryptexBoundV7]::NowMs() + 20000
+        [Win32KryptexBoundV8]::ResetActivity()
+        $script:wakeGraceUntilMs = [Win32KryptexBoundV8]::NowMs() + 20000
     }
 
     $script:requestSleep = {
         param([string]$reason, [bool]$lockWorkstation = $false, [bool]$isForce = $false, [int]$initialDelayMs = 450)
         $script:sleepStepTimer.Stop()
         $script:reSleepTimer.Stop()
-        try { [Win32KryptexBoundV7]::ShowWindow($script:ourHwnd, 0) | Out-Null } catch {}
+        try { [Win32KryptexBoundV8]::ShowWindow($script:ourHwnd, 0) | Out-Null } catch {}
 
         Write-Log "$reason. Entering sleep mode (Lock=$lockWorkstation)."
         $script:isScreenOff = $true
-        [Win32KryptexBoundV7]::ScreenSleeping = $true
-        [Win32KryptexBoundV7]::ForceSleepMode = $isForce
+        [Win32KryptexBoundV8]::ScreenSleeping = $true
+        [Win32KryptexBoundV8]::ForceSleepMode = $isForce
         $script:reSleepCount = 0
-        [Win32KryptexBoundV7]::BeginSleepInputGuard(600)
+        [Win32KryptexBoundV8]::BeginSleepInputGuard(600)
         Enter-MaxPerformanceAsync
 
         if ($lockWorkstation) {
@@ -1028,7 +1556,7 @@ public class Win32KryptexBoundV7 {
             $script:sleepStepTimer.Start()
         } else {
             $script:sleepStage = 0
-            [Win32KryptexBoundV7]::TurnScreenOff($script:ourHwnd)
+            [Win32KryptexBoundV8]::TurnScreenOff($script:ourHwnd)
         }
     }
 
@@ -1040,17 +1568,17 @@ public class Win32KryptexBoundV7 {
     $script:ourHwnd = $script:helper.EnsureHandle()
     $script:source = [System.Windows.Interop.HwndSource]::FromHwnd($script:ourHwnd)
 
-    $script:powerNotifyHandle = [Win32KryptexBoundV7]::RegisterInputAndPowerNotifications($script:ourHwnd)
+    $script:powerNotifyHandle = [Win32KryptexBoundV8]::RegisterInputAndPowerNotifications($script:ourHwnd)
     Write-Log "Raw Input (keyboard-only wake) and display power notifications registered."
 
-    [Win32KryptexBoundV7]::RegisterHotKey($script:ourHwnd, 1, 0x000C, 0x4C) | Out-Null # Win+Shift+L
-    [Win32KryptexBoundV7]::RegisterHotKey($script:ourHwnd, 2, 0x0003, 0x4C) | Out-Null # Ctrl+Alt+L
+    [Win32KryptexBoundV8]::RegisterHotKey($script:ourHwnd, 1, 0x000C, 0x4C) | Out-Null # Win+Shift+L
+    [Win32KryptexBoundV8]::RegisterHotKey($script:ourHwnd, 2, 0x0003, 0x4C) | Out-Null # Ctrl+Alt+L
     Write-Log "Hotkeys registered successfully (Win+Shift+L, Ctrl+Alt+L)."
 
     # Listen for Windows Session Lock / Unlock (Win+L, Start Menu Lock, LockWorkStation)
     $script:sessionSwitchHandler = [Microsoft.Win32.SessionSwitchEventHandler]{
         param($s, $e)
-        $nowMs = [Win32KryptexBoundV7]::NowMs()
+        $nowMs = [Win32KryptexBoundV8]::NowMs()
         if ($e.Reason -eq [Microsoft.Win32.SessionSwitchReason]::SessionLock) {
             $script:isSessionLocked = $true
             if ($nowMs -lt $script:ignoreSessionLockUntilMs -or $script:isScreenOff) {
@@ -1078,17 +1606,17 @@ public class Win32KryptexBoundV7 {
             $handled = $true
         } elseif ($msg -eq 0x00FF) { # WM_INPUT (Passive Keyboard Raw Input)
             $vk = 0
-            if ([Win32KryptexBoundV7]::ProcessRawKeyboardInput($lParam, [ref]$vk)) {
+            if ([Win32KryptexBoundV8]::ProcessRawKeyboardInput($lParam, [ref]$vk)) {
                 if ($script:isScreenOff -and (-not $script:isSessionLocked)) {
                     & $script:resumeFromSleep "Keyboard press (VK_$vk)"
                 }
             }
         } elseif ($msg -eq 0x0218) { # WM_POWERBROADCAST
             $dispState = 1
-            if ([Win32KryptexBoundV7]::ProcessPowerBroadcast($wParam, $lParam, [ref]$dispState)) {
+            if ([Win32KryptexBoundV8]::ProcessPowerBroadcast($wParam, $lParam, [ref]$dispState)) {
                 if ($dispState -eq 1 -and $script:isScreenOff -and (-not $script:isSessionLocked)) {
-                    $nowMs = [Win32KryptexBoundV7]::NowMs()
-                    if ((($nowMs - [Win32KryptexBoundV7]::LastTurnOffMs) -gt 1500) -and (($nowMs - [Win32KryptexBoundV7]::LastKeyPressMs) -gt 1500)) {
+                    $nowMs = [Win32KryptexBoundV8]::NowMs()
+                    if ((($nowMs - [Win32KryptexBoundV8]::LastTurnOffMs) -gt 1500) -and (($nowMs - [Win32KryptexBoundV8]::LastKeyPressMs) -gt 1500)) {
                         if (($nowMs - $script:lastReSleepMs) -gt 2000) {
                             $script:reSleepTimer.Stop()
                             $script:reSleepTimer.Start()
@@ -1100,42 +1628,203 @@ public class Win32KryptexBoundV7 {
     })
 
     $script:window.Add_Closed({
+        try { [Win32KryptexBoundV8]::StopRemoteServer() } catch {}
         try { Exit-MaxPerformanceAsync } catch {}
         try { [Microsoft.Win32.SystemEvents]::remove_SessionSwitch($script:sessionSwitchHandler) } catch {}
         if ($script:powerNotifyHandle -ne [IntPtr]::Zero) {
-            try { [Win32KryptexBoundV7]::UnregisterPowerSettingNotification($script:powerNotifyHandle) | Out-Null } catch {}
+            try { [Win32KryptexBoundV8]::UnregisterPowerSettingNotification($script:powerNotifyHandle) | Out-Null } catch {}
         }
-        [Win32KryptexBoundV7]::StopNativeTracker()
-        [Win32KryptexBoundV7]::UnregisterHotKey($script:ourHwnd, 1) | Out-Null
-        [Win32KryptexBoundV7]::UnregisterHotKey($script:ourHwnd, 2) | Out-Null
+        [Win32KryptexBoundV8]::StopNativeTracker()
+        [Win32KryptexBoundV8]::UnregisterHotKey($script:ourHwnd, 1) | Out-Null
+        [Win32KryptexBoundV8]::UnregisterHotKey($script:ourHwnd, 2) | Out-Null
         Write-Log "Kryptex Companion Exited."
     })
 
-    # Start dedicated 250 FPS C# window tracker thread
-    [Win32KryptexBoundV7]::StartNativeTracker($script:ourHwnd)
+    # ---- Phone Remote Status & Server Startup ----
+    function Get-RemoteNetworkInfo {
+        $lanIp = ""
+        $tsIp = ""
+        try {
+            $addrs = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+                $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -notlike '192.168.56.*'
+            }
+            foreach ($a in $addrs) {
+                if ($a.InterfaceAlias -eq 'Tailscale' -or $a.IPAddress -match '^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.') {
+                    if (-not $tsIp) { $tsIp = $a.IPAddress }
+                } elseif (-not $lanIp) {
+                    $lanIp = $a.IPAddress
+                }
+            }
+        } catch {}
+        return @{ LanIp = $lanIp; TailscaleIp = $tsIp }
+    }
 
-    # Idle & DPMS timer (lightweight check every 250ms)
+    function Update-RemoteStatusSnapshot {
+        try {
+            $miners = Get-Process -Name $script:minerProcesses -ErrorAction SilentlyContinue
+            $minerRunning = [bool]($miners -and $miners.Count -gt 0)
+            $idleSec = 0
+            try {
+                if (-not $script:isScreenOff) {
+                    $idleSec = [Win32KryptexBoundV8]::GetIdleSeconds()
+                }
+            } catch {}
+            $obj = @{
+                host = $env:COMPUTERNAME
+                sleeping = [bool]$script:isScreenOff
+                locked = [bool]$script:isSessionLocked
+                autoSleepEnabled = [bool]$script:autoSleepEnabled
+                timeText = [string]$script:timeInputText
+                idleThresholdSeconds = [int]$script:idleThresholdSeconds
+                idleSeconds = [int]$idleSec
+                minerRunning = $minerRunning
+                displayState = [int][Win32KryptexBoundV8]::CurrentDisplayState
+                lockOnRemoteSleep = [bool]$script:lockOnRemoteSleep
+            }
+            [Win32KryptexBoundV8]::RemoteStatusJson = ($obj | ConvertTo-Json -Compress)
+        } catch {}
+    }
+
+    if ($script:remoteEnabled) {
+        $netInfo = Get-RemoteNetworkInfo
+        $tsBase = if ($netInfo.TailscaleIp) { "http://$($netInfo.TailscaleIp):$($script:remotePort)" } else { "" }
+        $lanBase = if ($netInfo.LanIp) { "http://$($netInfo.LanIp):$($script:remotePort)" } else { "" }
+        $tsUrl = if ($tsBase) { "$tsBase/?token=$($script:remoteToken)" } else { "" }
+        $lanUrl = if ($lanBase) { "$lanBase/?token=$($script:remoteToken)" } else { "" }
+        $tsToggle = if ($tsBase) { "$tsBase/api/toggle-sleep?token=$($script:remoteToken)" } else { "" }
+        $lanToggle = if ($lanBase) { "$lanBase/api/toggle-sleep?token=$($script:remoteToken)" } else { "" }
+
+        [Win32KryptexBoundV8]::PairUrlsJson = (@{
+            host = $env:COMPUTERNAME
+            tailscaleUrl = $tsUrl
+            lanUrl = $lanUrl
+            tailscaleToggle = $tsToggle
+            lanToggle = $lanToggle
+            token = $script:remoteToken
+        } | ConvertTo-Json -Compress)
+
+        try {
+            $urlsText = @(
+                "Kryptex Auto-Sleep Phone Remote URLs ($env:COMPUTERNAME)",
+                "Do not share these links (they include your private access token).",
+                "",
+                "Tailscale (works anywhere):",
+                "  Web App:      $tsUrl",
+                "  POST Toggle:  $tsToggle",
+                "",
+                "Home Wi-Fi (LAN):",
+                "  Web App:      $lanUrl",
+                "  POST Toggle:  $lanToggle",
+                "",
+                "Desktop Pairing Page (this PC only):",
+                "  http://127.0.0.1:$($script:remotePort)/pair"
+            ) -join "`r`n"
+            Set-Content -Path (Join-Path $script:baseDir "phone-remote-urls.txt") -Value $urlsText -Force
+        } catch {}
+
+        Update-RemoteStatusSnapshot
+        $uiHtmlPath = Join-Path $script:baseDir "phone-ui.html"
+        $started = [Win32KryptexBoundV8]::StartRemoteServer($script:remotePort, $script:remoteToken, $uiHtmlPath)
+        if ($started) {
+            Write-Log "Phone Remote server listening on port $($script:remotePort) (LAN: $lanBase | Tailscale: $tsBase)."
+        } else {
+            Write-Log "Phone Remote server failed to start on port $($script:remotePort): $([Win32KryptexBoundV8]::RemoteServerError)"
+        }
+    }
+
+    # Start dedicated 250 FPS C# window tracker thread
+    [Win32KryptexBoundV8]::StartNativeTracker($script:ourHwnd)
+
+    # Idle, DPMS & Phone Remote command dispatcher timer (every 150ms)
     $script:timer = New-Object System.Windows.Threading.DispatcherTimer
-    $script:timer.Interval = [TimeSpan]::FromMilliseconds(250)
+    $script:timer.Interval = [TimeSpan]::FromMilliseconds(150)
 
     $script:lastVideoPlayingLogMs = 0
+    $script:lastStatusSyncMs = 0
 
     $script:timer.Add_Tick({
         try {
-            $nowMs = [Win32KryptexBoundV7]::NowMs()
+            $nowMs = [Win32KryptexBoundV8]::NowMs()
+
+            # Drain any pending phone remote commands on the safe WPF STA thread
+            $cmd = $null
+            while ([Win32KryptexBoundV8]::RemoteQueue.TryDequeue([ref]$cmd)) {
+                try {
+                    switch ($cmd.Action) {
+                        'toggle-sleep' {
+                            $useLock = $script:lockOnRemoteSleep
+                            if ($cmd.Param -eq 'true') { $useLock = $true }
+                            elseif ($cmd.Param -eq 'false') { $useLock = $false }
+                            if ($script:isScreenOff) {
+                                & $script:resumeFromSleep "Phone remote [Toggle -> Wake]"
+                                [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
+                            } else {
+                                & $script:requestSleep "Phone remote [Toggle -> Sleep]" $useLock $true 150
+                            }
+                        }
+                        'sleep' {
+                            $useLock = $script:lockOnRemoteSleep
+                            if ($cmd.Param -eq 'true') { $useLock = $true }
+                            elseif ($cmd.Param -eq 'false') { $useLock = $false }
+                            & $script:requestSleep "Phone remote [Sleep]" $useLock $true 150
+                        }
+                        'wake' {
+                            & $script:resumeFromSleep "Phone remote [Wake Display]"
+                            [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
+                        }
+                        'toggle-autosleep' {
+                            $script:autoSleepEnabled = -not $script:autoSleepEnabled
+                            Update-UIState
+                            Save-Config
+                            if ($script:autoSleepEnabled) {
+                                Write-Log "Phone remote enabled Auto Sleep."
+                            } else {
+                                Write-Log "Phone remote disabled Auto Sleep."
+                            }
+                        }
+                        'lock-pref' {
+                            if ($cmd.Param -eq 'true') { $script:lockOnRemoteSleep = $true }
+                            elseif ($cmd.Param -eq 'false') { $script:lockOnRemoteSleep = $false }
+                            else { $script:lockOnRemoteSleep = -not $script:lockOnRemoteSleep }
+                            Save-Config
+                            Write-Log "Phone remote set lockOnRemoteSleep=$($script:lockOnRemoteSleep)."
+                        }
+                        'timeout' {
+                            $parsed = Parse-TimeString $cmd.Param
+                            if ($parsed) {
+                                $script:idleThresholdSeconds = $parsed.Seconds
+                                $script:timeInputText = $parsed.Formatted
+                                $script:timeInput.Text = $parsed.Formatted
+                                Save-Config
+                                Write-Log "Phone remote updated idle timeout to $($parsed.Formatted) ($($parsed.Seconds)s)."
+                            }
+                        }
+                    }
+                    Update-RemoteStatusSnapshot
+                } catch {
+                    Write-Log "REMOTE CMD ERROR ($($cmd.Action)): $($_.Exception.Message)"
+                } finally {
+                    $cmd.Done.Set()
+                }
+            }
+
+            if ($script:remoteEnabled -and (($nowMs - $script:lastStatusSyncMs) -ge 1000)) {
+                $script:lastStatusSyncMs = $nowMs
+                Update-RemoteStatusSnapshot
+            }
 
             if ($script:isScreenOff) {
                 # Fallback keyboard-only poll while sleeping (mouse never wakes)
                 if (-not $script:isSessionLocked) {
                     $triggerReason = ""
-                    if ([Win32KryptexBoundV7]::CheckKeyboardWake([ref]$triggerReason)) {
+                    if ([Win32KryptexBoundV8]::CheckKeyboardWake([ref]$triggerReason)) {
                         & $script:resumeFromSleep $triggerReason
                     }
                 }
                 return
             }
 
-            [Win32KryptexBoundV7]::PollAwakeActivity()
+            [Win32KryptexBoundV8]::PollAwakeActivity()
 
             if ($script:autoSleepEnabled -and ($nowMs -gt $script:wakeGraceUntilMs)) {
                 if (($nowMs - $script:lastIdleCheckMs) -ge 2000) {
@@ -1143,14 +1832,14 @@ public class Win32KryptexBoundV7 {
 
                     $miners = Get-Process -Name $script:minerProcesses -ErrorAction SilentlyContinue
                     if ($miners) {
-                        $idleSec = [Win32KryptexBoundV7]::GetIdleSeconds()
+                        $idleSec = [Win32KryptexBoundV8]::GetIdleSeconds()
 
                         if ($idleSec -ge $script:idleThresholdSeconds) {
                             # Verify whether a video (YouTube, browser video/audio) is currently playing
                             $videoStatus = Test-IsVideoOrAudioPlaying
                             if ($videoStatus.IsPlaying) {
                                 # Prevent auto-sleep while YouTube/video is playing; reset activity tick so user is not interrupted
-                                [Win32KryptexBoundV7]::ResetActivity()
+                                [Win32KryptexBoundV8]::ResetActivity()
                                 if (($nowMs - $script:lastVideoPlayingLogMs) -gt 60000) {
                                     Write-Log "Idle threshold reached ($($script:idleThresholdSeconds)s), but sleep deferred because $($videoStatus.Source) is active."
                                     $script:lastVideoPlayingLogMs = $nowMs

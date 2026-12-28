@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0d0f14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Kryptex Sleep">
+  <title>Kryptex Sleep</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <style>
+    :root {
+      color-scheme: dark light;
+      --target-size: 40px;
+
+      --bg-dark: #0d0f14;
+      --surface-dark: #15171f;
+      --surface-2-dark: #1d212d;
+      --border-dark: #2a2f3f;
+      --text-dark: #eef1f7;
+      --muted-dark: #9aa2b5;
+      --accent-dark: #00e676;
+      --accent-ink-dark: #062112;
+      --wake-dark: #ffab40;
+      --wake-ink-dark: #241300;
+      --danger-dark: #ff5252;
+      --focus-dark: #69f0ae;
+
+      --bg-light: #f2f4f8;
+      --surface-light: #ffffff;
+      --surface-2-light: #e8ecf3;
+      --border-light: #cfd6e3;
+      --text-light: #121620;
+      --muted-light: #4e5668;
+      --accent-light: #008a47;
+      --accent-ink-light: #ffffff;
+      --wake-light: #b85d00;
+      --wake-ink-light: #ffffff;
+      --danger-light: #c62828;
+      --focus-light: #005fcc;
+
+      --bg: var(--bg-dark);
+      --surface: var(--surface-dark);
+      --surface-2: var(--surface-2-dark);
+      --border: var(--border-dark);
+      --text: var(--text-dark);
+      --muted: var(--muted-dark);
+      --accent: var(--accent-dark);
+      --accent-ink: var(--accent-ink-dark);
+      --wake: var(--wake-dark);
+      --wake-ink: var(--wake-ink-dark);
+      --danger: var(--danger-dark);
+      --focus: var(--focus-dark);
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: var(--bg-light);
+        --surface: var(--surface-light);
+        --surface-2: var(--surface-2-light);
+        --border: var(--border-light);
+        --text: var(--text-light);
+        --muted: var(--muted-light);
+        --accent: var(--accent-light);
+        --accent-ink: var(--accent-ink-light);
+        --wake: var(--wake-light);
+        --wake-ink: var(--wake-ink-light);
+        --danger: var(--danger-light);
+        --focus: var(--focus-light);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
+        --wake: light-dark(var(--wake-light), var(--wake-dark));
+        --wake-ink: light-dark(var(--wake-ink-light), var(--wake-ink-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --focus: light-dark(var(--focus-light), var(--focus-dark));
+      }
+    }
+
+    @media (pointer: coarse) {
+      :root {
+        --target-size: 48px;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      accent-color: var(--accent);
+      scroll-padding-bottom: calc(2rem + env(safe-area-inset-bottom, 0px));
+    }
+
+    body {
+      margin: 0;
+      min-block-size: 100dvh;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+      overflow-wrap: break-word;
+      padding:
+        max(1rem, env(safe-area-inset-top, 0px))
+        max(1rem, env(safe-area-inset-right, 0px))
+        max(1.5rem, env(safe-area-inset-bottom, 0px))
+        max(1rem, env(safe-area-inset-left, 0px));
+      display: flex;
+      justify-content: center;
+    }
+
+    .app {
+      inline-size: 100%;
+      max-inline-size: 28rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.25rem 0.15rem;
+    }
+
+    .brand {
+      min-inline-size: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      text-wrap: balance;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      text-wrap: balance;
+    }
+
+    p {
+      margin: 0;
+      text-wrap: pretty;
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.38rem;
+      padding: 0.28rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .pill-dot {
+      inline-size: 0.5rem;
+      block-size: 0.5rem;
+      border-radius: 50%;
+      background-color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .pill.ok {
+      color: var(--text);
+      border-color: var(--accent);
+    }
+
+    .pill.ok .pill-dot {
+      background-color: var(--accent);
+    }
+
+    .pill.warn {
+      color: var(--text);
+      border-color: var(--wake);
+    }
+
+    .pill.warn .pill-dot {
+      background-color: var(--wake);
+    }
+
+    .pill.err {
+      color: var(--text);
+      border-color: var(--danger);
+    }
+
+    .pill.err .pill-dot {
+      background-color: var(--danger);
+    }
+
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+
+    .hero-btn {
+      inline-size: 100%;
+      min-block-size: 5.5rem;
+      border: 0;
+      border-radius: 12px;
+      padding: 1rem 1.25rem;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.25rem;
+      text-align: center;
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-family: inherit;
+      transition: transform 0.08s ease, opacity 0.15s ease, background-color 0.15s ease;
+    }
+
+    .hero-btn.is-sleeping {
+      background-color: var(--wake);
+      color: var(--wake-ink);
+    }
+
+    .hero-btn:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    .hero-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .hero-btn-label {
+      font-size: 1.35rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .hero-btn-sub {
+      font-size: 0.85rem;
+      font-weight: 600;
+      opacity: 0.88;
+    }
+
+    .state-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .state-strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      min-block-size: var(--target-size);
+      cursor: pointer;
+    }
+
+    .switch-text {
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      min-inline-size: 0;
+    }
+
+    .switch-title {
+      font-size: 0.96rem;
+      font-weight: 650;
+      color: var(--text);
+    }
+
+    .switch-desc {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    input[type="checkbox"][switch] {
+      flex-shrink: 0;
+      margin: 0;
+      cursor: pointer;
+      accent-color: var(--accent);
+      inline-size: 3.1rem;
+      block-size: 1.8rem;
+    }
+
+    @supports not (selector(:open)) {
+      /* Fallback styling is applied cleanly below via appearance: none where native switch is absent */
+    }
+
+    input[type="checkbox"][switch].switch-fallback {
+      appearance: none;
+      -webkit-appearance: none;
+      position: relative;
+      inline-size: 3.1rem;
+      block-size: 1.8rem;
+      border-radius: 999px;
+      background-color: var(--surface-2);
+      border: 1px solid var(--border);
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    input[type="checkbox"][switch].switch-fallback::before {
+      content: "";
+      position: absolute;
+      inset-block-start: 0.19rem;
+      inset-inline-start: 0.2rem;
+      inline-size: 1.3rem;
+      block-size: 1.3rem;
+      border-radius: 50%;
+      background-color: var(--text);
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    input[type="checkbox"][switch].switch-fallback:checked {
+      background-color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    input[type="checkbox"][switch].switch-fallback:checked::before {
+      transform: translateX(1.28rem);
+      background-color: var(--accent-ink);
+    }
+
+    :where(button, input, summary):focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(4.4rem, 1fr));
+      gap: 0.45rem;
+    }
+
+    .preset-btn, .secondary-btn {
+      min-block-size: var(--target-size);
+      min-inline-size: var(--target-size);
+      padding: 0.4rem 0.65rem;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background-color: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .preset-btn.active {
+      border-color: var(--accent);
+      background-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .timeout-form {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .timeout-input {
+      flex: 1 1 8rem;
+      min-inline-size: 0;
+      min-block-size: var(--target-size);
+      padding: 0.45rem 0.75rem;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.95rem;
+    }
+
+    .divider {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 0;
+    }
+
+    details {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.75rem 1rem;
+    }
+
+    summary {
+      min-block-size: var(--target-size);
+      display: flex;
+      align-items: center;
+      font-size: 0.92rem;
+      font-weight: 650;
+      cursor: pointer;
+      list-style: none;
+    }
+
+    summary::-webkit-details-marker {
+      display: none;
+    }
+
+    summary::after {
+      content: "+";
+      margin-inline-start: auto;
+      font-size: 1.15rem;
+      color: var(--muted);
+    }
+
+    details[open] summary::after {
+      content: "-";
+    }
+
+    .details-body {
+      padding-top: 0.65rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      background-color: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.12rem 0.35rem;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+
+    .ep-list {
+      margin: 0;
+      padding-inline-start: 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+
+    .status-banner {
+      min-block-size: 1.5rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-align: center;
+      padding: 0.25rem;
+    }
+
+    .status-banner.error {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .status-banner.success {
+      color: var(--accent);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="brand">
+        <h1 id="hostTitle">Kryptex Sleep</h1>
+        <p class="subtitle">Phone Remote Control</p>
+      </div>
+      <div class="pills">
+        <span id="connPill" class="pill"><span class="pill-dot"></span><span id="connText">Connecting</span></span>
+        <span id="minerPill" class="pill"><span class="pill-dot"></span><span id="minerText">Miner</span></span>
+      </div>
+    </header>
+
+    <section class="card" aria-label="Sleep Mode">
+      <div class="state-row">
+        <span>Display status</span>
+        <span id="displayStateText" class="state-strong">Checking...</span>
+      </div>
+
+      <button id="sleepToggleBtn" class="hero-btn" type="button">
+        <span id="sleepBtnLabel" class="hero-btn-label">Sleep Now</span>
+        <span id="sleepBtnSub" class="hero-btn-sub">Tap to turn off monitors</span>
+      </button>
+
+      <hr class="divider">
+
+      <label class="switch-row" for="lockToggle">
+        <span class="switch-text">
+          <span class="switch-title">Lock Windows on sleep</span>
+          <span class="switch-desc">Turn off to wake straight back to desktop from your phone without unlocking.</span>
+        </span>
+        <input id="lockToggle" type="checkbox" switch role="switch" checked>
+      </label>
+    </section>
+
+    <section class="card" aria-label="Auto Sleep Settings">
+      <label class="switch-row" for="autoSleepToggle">
+        <span class="switch-text">
+          <span class="switch-title">Auto Sleep</span>
+          <span id="idleReadout" class="switch-desc">Idle: -- / --</span>
+        </span>
+        <input id="autoSleepToggle" type="checkbox" switch role="switch">
+      </label>
+
+      <div class="preset-grid" role="group" aria-label="Timeout presets">
+        <button class="preset-btn" type="button" data-timeout="5 min">5m</button>
+        <button class="preset-btn" type="button" data-timeout="10 min">10m</button>
+        <button class="preset-btn" type="button" data-timeout="20 min">20m</button>
+        <button class="preset-btn" type="button" data-timeout="30 min">30m</button>
+        <button class="preset-btn" type="button" data-timeout="60 min">60m</button>
+      </div>
+
+      <form id="timeoutForm" class="timeout-form" autocomplete="off">
+        <input id="timeoutInput" class="timeout-input" type="text" placeholder="e.g. 15 min or 45 sec" aria-label="Custom idle timeout">
+        <button class="secondary-btn" type="submit">Save</button>
+      </form>
+    </section>
+
+    <details>
+      <summary>1-Tap Phone Widget &amp; Shortcuts</summary>
+      <div class="details-body">
+        <p>Add this page to your Home Screen from Chrome or Samsung Internet for an app icon. For a direct 1-tap widget (Android HTTP Shortcuts, Samsung Modes &amp; Routines, or iOS Shortcuts), send a <code>POST</code> request with header <code>X-Auth-Token</code> set to your pairing token (or append <code>?token=YOUR_TOKEN</code>):</p>
+        <ul class="ep-list">
+          <li><code>POST /api/toggle-sleep</code> - toggle monitors sleep/wake</li>
+          <li><code>POST /api/sleep</code> - force sleep (add <code>{"lock":false}</code> to skip lock)</li>
+          <li><code>POST /api/wake</code> - wake monitors immediately</li>
+          <li><code>POST /api/toggle-autosleep</code> - flip Auto Sleep on/off</li>
+        </ul>
+      </div>
+    </details>
+
+    <p id="statusBanner" class="status-banner" role="status" aria-live="polite"></p>
+  </main>
+
+  <script nonce="{{NONCE}}">
+    (function () {
+      'use strict';
+
+      var supportsNativeSwitch = 'switch' in HTMLInputElement.prototype;
+      var switches = document.querySelectorAll('input[type="checkbox"][switch]');
+      if (!supportsNativeSwitch) {
+        for (var i = 0; i < switches.length; i++) {
+          switches[i].classList.add('switch-fallback');
+        }
+      }
+
+      var hostTitle = document.getElementById('hostTitle');
+      var connPill = document.getElementById('connPill');
+      var connText = document.getElementById('connText');
+      var minerPill = document.getElementById('minerPill');
+      var minerText = document.getElementById('minerText');
+      var displayStateText = document.getElementById('displayStateText');
+      var sleepToggleBtn = document.getElementById('sleepToggleBtn');
+      var sleepBtnLabel = document.getElementById('sleepBtnLabel');
+      var sleepBtnSub = document.getElementById('sleepBtnSub');
+      var lockToggle = document.getElementById('lockToggle');
+      var autoSleepToggle = document.getElementById('autoSleepToggle');
+      var idleReadout = document.getElementById('idleReadout');
+      var timeoutForm = document.getElementById('timeoutForm');
+      var timeoutInput = document.getElementById('timeoutInput');
+      var statusBanner = document.getElementById('statusBanner');
+      var presetBtns = document.querySelectorAll('.preset-btn');
+
+      var busy = false;
+      var currentStatus = null;
+      var bannerTimer = null;
+
+      function setBanner(msg, kind) {
+        if (bannerTimer) {
+          clearTimeout(bannerTimer);
+          bannerTimer = null;
+        }
+        statusBanner.textContent = msg || '';
+        statusBanner.className = 'status-banner' + (kind ? ' ' + kind : '');
+        if (msg) {
+          bannerTimer = setTimeout(function () {
+            statusBanner.textContent = '';
+            statusBanner.className = 'status-banner';
+          }, 3500);
+        }
+      }
+
+      function formatDuration(sec) {
+        var s = Math.max(0, Math.floor(sec || 0));
+        if (s < 60) return s + 's';
+        var m = Math.floor(s / 60);
+        var rem = s % 60;
+        if (m < 60) return m + 'm ' + rem + 's';
+        var h = Math.floor(m / 60);
+        return h + 'h ' + (m % 60) + 'm';
+      }
+
+      function renderStatus(data) {
+        currentStatus = data;
+
+        connPill.className = 'pill ok';
+        connText.textContent = 'Connected';
+
+        if (data.host) {
+          hostTitle.textContent = data.host;
+        }
+
+        if (data.minerRunning) {
+          minerPill.className = 'pill ok';
+          minerText.textContent = 'Mining';
+        } else {
+          minerPill.className = 'pill';
+          minerText.textContent = 'Not Mining';
+        }
+
+        var sleeping = Boolean(data.sleeping);
+        var locked = Boolean(data.locked);
+        var lockPref = Boolean(data.lockOnRemoteSleep);
+
+        if (sleeping && locked) {
+          displayStateText.textContent = 'Asleep (Locked)';
+        } else if (sleeping) {
+          displayStateText.textContent = 'Asleep';
+        } else if (locked) {
+          displayStateText.textContent = 'Locked (Display On)';
+        } else {
+          displayStateText.textContent = 'Awake';
+        }
+
+        if (sleeping) {
+          sleepToggleBtn.classList.add('is-sleeping');
+          sleepBtnLabel.textContent = 'Wake Display';
+          sleepBtnSub.textContent = locked
+            ? 'Monitors asleep (Windows locked - tap to wake)'
+            : 'Monitors asleep - tap to wake';
+        } else {
+          sleepToggleBtn.classList.remove('is-sleeping');
+          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnSub.textContent = lockPref
+            ? 'Locks Windows and turns off monitors'
+            : 'Turns off monitors without locking';
+        }
+
+        lockToggle.checked = lockPref;
+        autoSleepToggle.checked = Boolean(data.autoSleepEnabled);
+
+        idleReadout.textContent =
+          'Idle: ' + formatDuration(data.idleSeconds) + ' / ' + (data.timeText || '--');
+
+        for (var i = 0; i < presetBtns.length; i++) {
+          var p = presetBtns[i].getAttribute('data-timeout');
+          if (p === data.timeText) {
+            presetBtns[i].classList.add('active');
+          } else {
+            presetBtns[i].classList.remove('active');
+          }
+        }
+      }
+
+      function markOffline() {
+        connPill.className = 'pill err';
+        connText.textContent = 'Reconnecting';
+      }
+
+      function fetchStatus() {
+        if (document.hidden || busy) return;
+        fetch('/api/status', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (res) {
+            if (res.status === 401) {
+              location.reload();
+              return null;
+            }
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            if (data) renderStatus(data);
+          })
+          .catch(function () {
+            markOffline();
+          });
+      }
+
+      function sendAction(path, bodyObj, successMsg) {
+        if (busy) return;
+        busy = true;
+        sleepToggleBtn.disabled = true;
+        fetch(path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyObj || {})
+        })
+          .then(function (res) {
+            if (res.status === 401) {
+              location.reload();
+              return null;
+            }
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            if (data) {
+              renderStatus(data);
+              if (successMsg) setBanner(successMsg, 'success');
+            }
+          })
+          .catch(function () {
+            markOffline();
+            setBanner('Could not reach PC', 'error');
+          })
+          .finally(function () {
+            busy = false;
+            sleepToggleBtn.disabled = false;
+          });
+      }
+
+      sleepToggleBtn.addEventListener('click', function () {
+        var wasSleeping = currentStatus && currentStatus.sleeping;
+        sendAction('/api/toggle-sleep', { lock: lockToggle.checked }, wasSleeping ? 'Waking displays' : 'Entering sleep mode');
+      });
+
+      lockToggle.addEventListener('change', function () {
+        sendAction('/api/lock-pref', { lockOnRemoteSleep: lockToggle.checked }, lockToggle.checked ? 'Will lock Windows on sleep' : 'Will keep Windows unlocked on sleep');
+      });
+
+      autoSleepToggle.addEventListener('change', function () {
+        sendAction('/api/toggle-autosleep', {}, autoSleepToggle.checked ? 'Auto Sleep enabled' : 'Auto Sleep disabled');
+      });
+
+      for (var j = 0; j < presetBtns.length; j++) {
+        presetBtns[j].addEventListener('click', function (ev) {
+          var val = ev.currentTarget.getAttribute('data-timeout');
+          sendAction('/api/timeout', { timeText: val }, 'Timeout set to ' + val);
+        });
+      }
+
+      timeoutForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var val = (timeoutInput.value || '').trim();
+        if (!val) return;
+        sendAction('/api/timeout', { timeText: val }, 'Timeout updated');
+        timeoutInput.value = '';
+      });
+
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) fetchStatus();
+      });
+
+      fetchStatus();
+      setInterval(fetchStatus, 3000);
+    })();
+  </script>
+</body>
+</html>

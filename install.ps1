@@ -98,6 +98,39 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Fix-HardwareWakeAn
 "@
 Set-Content -Path (Join-Path $targetDir "Fix-HardwareWakeAndKeyboard.bat") -Value $hwFixBat -Encoding ASCII
 
+# Download phone-ui.html and Setup-PhoneRemote.ps1 (non-fatal) and create helper .bat files
+$phoneUiUrl = $SourceUrl -replace 'KryptexOverlay\.ps1$', 'phone-ui.html'
+$phoneUiPath = Join-Path $targetDir "phone-ui.html"
+try {
+    Invoke-WebRequest -Uri $phoneUiUrl -OutFile $phoneUiPath -UseBasicParsing -ErrorAction Stop
+} catch {
+    $localPhoneUi = Join-Path $PSScriptRoot "phone-ui.html"
+    if (Test-Path $localPhoneUi) {
+        Copy-Item -Path $localPhoneUi -Destination $phoneUiPath -Force -ErrorAction SilentlyContinue
+    }
+}
+$phoneSetupUrl = $SourceUrl -replace 'KryptexOverlay\.ps1$', 'Setup-PhoneRemote.ps1'
+$phoneSetupPath = Join-Path $targetDir "Setup-PhoneRemote.ps1"
+try {
+    Invoke-WebRequest -Uri $phoneSetupUrl -OutFile $phoneSetupPath -UseBasicParsing -ErrorAction Stop
+} catch {
+    $localPhoneSetup = Join-Path $PSScriptRoot "Setup-PhoneRemote.ps1"
+    if (Test-Path $localPhoneSetup) {
+        Copy-Item -Path $localPhoneSetup -Destination $phoneSetupPath -Force -ErrorAction SilentlyContinue
+    }
+}
+$phoneSetupBat = @"
+@echo off
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Setup-PhoneRemote.ps1"
+"@
+Set-Content -Path (Join-Path $targetDir "Setup-PhoneRemote.bat") -Value $phoneSetupBat -Encoding ASCII
+
+$openPhoneBat = @"
+@echo off
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "`$cfgPath = Join-Path '%~dp0' 'config.json'; `$port = 8765; if (Test-Path `$cfgPath) { try { `$c = Get-Content `$cfgPath -Raw | ConvertFrom-Json; if (`$c.PSObject.Properties['remotePort'] -and [int]`$c.remotePort -gt 0) { `$port = [int]`$c.remotePort } } catch {} }; Start-Process \"http://127.0.0.1:`$port/pair\""
+"@
+Set-Content -Path (Join-Path $targetDir "Open-PhoneRemote.bat") -Value $openPhoneBat -Encoding ASCII
+
 # 5. Add to Windows Startup folder
 Write-Host "[4/5] Registering Windows Startup shortcut..." -ForegroundColor Yellow
 $startupFolder = [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup)
@@ -122,4 +155,5 @@ Start-Process -FilePath "wscript.exe" -ArgumentList "`"$targetDir\run-overlay.vb
 Write-Host "`n[SUCCESS] Kryptex Companion is installed & active!" -ForegroundColor Green
 Write-Host "Installation path: $targetDir" -ForegroundColor Cyan
 Write-Host "Optional: Run '$targetDir\Fix-HardwareWakeAndKeyboard.bat' as Administrator once to lock Windows S3 wake to keyboard-only and disable USB keyboard power suspension." -ForegroundColor Yellow
+Write-Host "Optional: Run '$targetDir\Setup-PhoneRemote.bat' as Administrator once to allow phone remote access (LAN / Tailscale) on port 8765." -ForegroundColor Yellow
 Write-Host "To update anytime in the future, just re-run this exact same command!`n" -ForegroundColor Green

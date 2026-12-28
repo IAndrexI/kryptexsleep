@@ -4,3 +4,5 @@ cmd_debug.txt
 stderr.log
 stdout.log
 config.json
+prev-powerplan.txt
+phone-remote-urls.txt

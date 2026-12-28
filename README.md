@@ -53,3 +53,9 @@ If you prefer to perform each step manually:
   - Windows Lock integration: Pressing `Win + L` (or locking via Start Menu) automatically puts all monitors into standby mode.
 - Optional Hardware Wake & USB Keyboard Fix:
   - Run `Fix-HardwareWakeAndKeyboard.bat` (as Administrator, once, then reboot) to restrict Windows S3 hardware wake to your keyboard only and disable USB Selective Suspend / hub power-off so USB keyboards do not drop out after sleep.
+- Phone Remote Control (LAN Wi-Fi and Tailscale):
+  - Includes a built-in, zero-dependency HTTP server on port `8765` protected by an auto-generated access token stored locally in `config.json`.
+  - Run `Setup-PhoneRemote.bat` once (as Administrator) to add a Windows Firewall rule restricted strictly to your local subnet and Tailscale (`100.64.0.0/10`).
+  - Run `Open-PhoneRemote.bat` on your PC to view and copy your private phone pairing URLs (`http://127.0.0.1:8765/pair`, accessible only from the PC itself).
+  - Open the URL on your phone browser and choose **Add to Home Screen** to install the web app icon.
+  - For a 1-tap home-screen toggle widget (Android HTTP Shortcuts, Samsung Modes & Routines, or iOS Shortcuts), send a `POST` request to `/api/toggle-sleep`, `/api/sleep`, `/api/wake`, or `/api/toggle-autosleep` with header `X-Auth-Token` (or `?token=...`).
