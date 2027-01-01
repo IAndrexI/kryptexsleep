@@ -56,7 +56,7 @@ If you prefer to perform each step manually:
 - Phone Remote Control (Permanent HTTPS with Biometric Passkey Verification):
   - Includes a built-in loopback HTTP server on port `8765` paired with a Node.js WebAuthn Passkey gateway (`phone-gateway/server.mjs`) on `127.0.0.1:8766` exposed over a dedicated Cloudflare Tunnel (`https://sleep.protutech.vip`).
   - Requires phone biometric verification (fingerprint or face unlock via WebAuthn Passkey, `userVerification: "required"`) before displaying status or allowing any sleep/wake control. Sessions automatically lock and clear when refreshing the page, switching tabs or apps, losing window focus, or after 5 minutes of inactivity.
-  - Dedicated 1-button `Sleep Now` and `Wake Display` controls with single-press disable locking: while awake, `Wake Display` is disabled; while asleep, `Sleep Now` is disabled. Each tapped button stays disabled until the opposite state is confirmed and re-enables with a retry prompt only on error or state mismatch.
+  - Dedicated 1-button `Sleep Now` and `Restart PC` (`POST /api/restart`) controls with single-press disable locking: while awake, `Restart PC` is disabled; while asleep, `Sleep Now` is disabled. Each tapped button stays disabled until the opposite state is confirmed and re-enables with a retry prompt only on error or state mismatch.
   - Uses `WM_POWERBROADCAST` display-state synchronization so the phone UI accurately reports asleep/awake status even after an overlay restart.
   - To register your phone once, open `https://sleep.protutech.vip/?setup=<remoteToken>` (token is stored locally in `config.json`) and tap **Register Phone (Fingerprint / Face)**.
   - After pairing, open `https://sleep.protutech.vip` and tap **Add to Home Screen** for an app icon.

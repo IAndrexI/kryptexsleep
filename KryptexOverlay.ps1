@@ -853,7 +853,7 @@ public class Win32KryptexBoundV8 {
 
                 // API Routes
                 bool isActionRoute = (path == "/api/toggle-sleep" || path == "/api/sleep" || path == "/api/wake"
-                    || path == "/api/toggle-autosleep" || path == "/api/lock-pref" || path == "/api/timeout");
+                    || path == "/api/restart" || path == "/api/toggle-autosleep" || path == "/api/lock-pref" || path == "/api/timeout");
 
                 if (path == "/api/status" || isActionRoute) {
                     if (!isAuthed) {
@@ -1516,6 +1516,7 @@ public class Win32KryptexBoundV8 {
 
     # ---- Non-blocking, deduplicated sleep/wake state machine ----
     $script:isSessionLocked = $false
+    $script:restartPending = $false
     $script:ignoreSessionLockUntilMs = 0
     $script:reSleepCount = 0
     $script:lastReSleepMs = 0
@@ -1729,6 +1730,7 @@ public class Win32KryptexBoundV8 {
                 minerRunning = $minerRunning
                 displayState = [int][Win32KryptexBoundV8]::CurrentDisplayState
                 lockOnRemoteSleep = [bool]$script:lockOnRemoteSleep
+                restarting = [bool]$script:restartPending
             }
             [Win32KryptexBoundV8]::RemoteStatusJson = ($obj | ConvertTo-Json -Compress)
         } catch {}
@@ -1823,6 +1825,18 @@ public class Win32KryptexBoundV8 {
                             if ($script:isScreenOff -or ([Win32KryptexBoundV8]::CurrentDisplayState -ne 1)) {
                                 & $script:resumeFromSleep "Phone remote [Wake Display]"
                                 [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
+                            }
+                        }
+                        'restart' {
+                            if (-not $script:restartPending) {
+                                $script:restartPending = $true
+                                Write-Log "Phone remote [Restart PC]. Initiating Windows restart in 3s."
+                                try {
+                                    Start-Process -FilePath "shutdown.exe" -ArgumentList "/r","/t","3","/c","Kryptex Sleep phone remote restart" -WindowStyle Hidden
+                                } catch {
+                                    $script:restartPending = $false
+                                    Write-Log "Phone remote [Restart PC] failed: $($_.Exception.Message)"
+                                }
                             }
                         }
                         'toggle-autosleep' {

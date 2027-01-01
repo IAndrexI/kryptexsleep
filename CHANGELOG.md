@@ -5,7 +5,8 @@ All notable changes to Kryptex Screen Auto-Sleep Companion are documented in thi
 ## 2026-12-28
 
 ### Biometric Phone Remote and Dedicated 1-Button Sleep/Wake
-- Added dedicated `Sleep Now` (`POST /api/sleep`) and `Wake Display` (`POST /api/wake`) controls in both `phone-gateway/public/app.html` and `phone-ui.html`.
+- Replaced the phone remote `Wake Display` button with `Restart PC` (`POST /api/restart`) so tapping it while asleep triggers a clean Windows restart (`shutdown.exe /r /t 3`) with single-press disable locking.
+- Added dedicated `Sleep Now` (`POST /api/sleep`) and `Restart PC` (`POST /api/restart`) controls in both `phone-gateway/public/app.html` and `phone-ui.html`.
 - Enforced single-press disable locking: the tapped action stays disabled until the opposite state is verified, preventing duplicate requests and accidental double-taps; failed or mismatched calls re-enable the button with a retry prompt.
 - Improved `WakeScreen` in `KryptexOverlay.ps1` using `SendInput` paired with `DefWindowProc(SC_MONITORPOWER, -1)`, a background 1.5-second `PowerSetRequest(PowerRequestDisplayRequired)` hold, and `SetThreadExecutionState` pulse.
 - Added `WM_POWERBROADCAST` display-state synchronization (`displayState: 0`) so phone status accurately reflects sleeping monitors even after restarting the overlay.

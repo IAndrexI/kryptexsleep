@@ -535,7 +535,7 @@
           <span id="sleepBtnSub" class="hero-btn-sub">Checking...</span>
         </button>
         <button id="wakeNowBtn" class="hero-btn wake-btn" type="button" disabled>
-          <span id="wakeBtnLabel" class="hero-btn-label">Wake Display</span>
+          <span id="wakeBtnLabel" class="hero-btn-label">Restart PC</span>
           <span id="wakeBtnSub" class="hero-btn-sub">Checking...</span>
         </button>
       </div>
@@ -582,6 +582,7 @@
           <li><code>POST /api/toggle-sleep</code> - toggle monitors sleep/wake</li>
           <li><code>POST /api/sleep</code> - force sleep (add <code>{"lock":false}</code> to skip lock)</li>
           <li><code>POST /api/wake</code> - wake monitors immediately</li>
+          <li><code>POST /api/restart</code> - restart the PC to turn back on</li>
           <li><code>POST /api/toggle-autosleep</code> - flip Auto Sleep on/off</li>
         </ul>
       </div>
@@ -672,8 +673,11 @@
         var sleeping = Boolean(data.sleeping);
         var locked = Boolean(data.locked);
         var lockPref = Boolean(data.lockOnRemoteSleep);
+        var restarting = Boolean(data.restarting);
 
-        if (sleeping && locked) {
+        if (restarting) {
+          displayStateText.textContent = 'Restarting PC...';
+        } else if (sleeping && locked) {
           displayStateText.textContent = 'Asleep (Locked)';
         } else if (sleeping) {
           displayStateText.textContent = 'Asleep';
@@ -683,19 +687,26 @@
           displayStateText.textContent = 'Awake';
         }
 
-        if (sleeping) {
+        if (restarting) {
+          sleepNowBtn.disabled = true;
+          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnSub.textContent = 'Restarting...';
+          wakeNowBtn.disabled = true;
+          wakeBtnLabel.textContent = 'Restart PC';
+          wakeBtnSub.textContent = 'Restarting PC...';
+        } else if (sleeping) {
           sleepNowBtn.disabled = true;
           sleepBtnLabel.textContent = 'Sleep Now';
           sleepBtnSub.textContent = 'Already asleep';
           wakeNowBtn.disabled = busy;
-          wakeBtnLabel.textContent = 'Wake Display';
-          wakeBtnSub.textContent = locked ? 'Tap to wake (locked)' : 'Tap to wake monitors';
+          wakeBtnLabel.textContent = 'Restart PC';
+          wakeBtnSub.textContent = 'Reboots PC to turn back on';
         } else {
           sleepNowBtn.disabled = busy;
           sleepBtnLabel.textContent = 'Sleep Now';
           sleepBtnSub.textContent = lockPref ? 'Locks & sleeps monitors' : 'Sleeps monitors only';
           wakeNowBtn.disabled = true;
-          wakeBtnLabel.textContent = 'Wake Display';
+          wakeBtnLabel.textContent = 'Restart PC';
           wakeBtnSub.textContent = 'Already awake';
         }
 
@@ -739,15 +750,15 @@
           });
       }
 
-      function sendAction(path, bodyObj, successMsg, expectSleeping) {
+      function sendAction(path, bodyObj, successMsg, expectMode) {
         if (busy) return;
         busy = true;
         sleepNowBtn.disabled = true;
         wakeNowBtn.disabled = true;
-        if (expectSleeping === true) {
+        if (expectMode === true) {
           sleepBtnSub.textContent = 'Sleeping...';
-        } else if (expectSleeping === false) {
-          wakeBtnSub.textContent = 'Waking...';
+        } else if (expectMode === 'restart') {
+          wakeBtnSub.textContent = 'Restarting...';
         }
         fetch(path, {
           method: 'POST',
@@ -767,14 +778,14 @@
             if (!data) return;
             busy = false;
             renderStatus(data);
-            if (expectSleeping === true && data.sleeping !== true) {
+            if (expectMode === true && data.sleeping !== true) {
               sleepNowBtn.disabled = false;
               sleepBtnSub.textContent = 'Tap to retry';
               setBanner('Sleep failed - tap to retry', 'error');
-            } else if (expectSleeping === false && data.sleeping !== false) {
+            } else if (expectMode === 'restart' && data.restarting !== true) {
               wakeNowBtn.disabled = false;
               wakeBtnSub.textContent = 'Tap to retry';
-              setBanner('Wake failed - tap to retry', 'error');
+              setBanner('Restart failed - tap to retry', 'error');
             } else if (successMsg) {
               setBanner(successMsg, 'success');
             }
@@ -782,14 +793,14 @@
           .catch(function () {
             busy = false;
             markOffline();
-            if (expectSleeping === true) {
+            if (expectMode === true) {
               sleepNowBtn.disabled = false;
               sleepBtnSub.textContent = 'Tap to retry';
               setBanner('Sleep failed - tap to retry', 'error');
-            } else if (expectSleeping === false) {
+            } else if (expectMode === 'restart') {
               wakeNowBtn.disabled = false;
               wakeBtnSub.textContent = 'Tap to retry';
-              setBanner('Wake failed - tap to retry', 'error');
+              setBanner('Restart failed - tap to retry', 'error');
             } else {
               if (currentStatus) renderStatus(currentStatus);
               setBanner('Could not reach PC', 'error');
@@ -804,7 +815,7 @@
 
       wakeNowBtn.addEventListener('click', function () {
         if (wakeNowBtn.disabled || busy) return;
-        sendAction('/api/wake', {}, 'Waking displays', false);
+        sendAction('/api/restart', {}, 'Restarting PC...', 'restart');
       });
 
       lockToggle.addEventListener('change', function () {
