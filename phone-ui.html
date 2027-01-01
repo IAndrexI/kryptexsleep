@@ -542,6 +542,16 @@
 
       <hr class="divider">
 
+      <label class="switch-row" for="standbyToggle">
+        <span class="switch-text">
+          <span class="switch-title">Standby Mode (Disables DPMS Sleep)</span>
+          <span class="switch-desc">Uses DDC/CI standby (black screen fallback) instead of DPMS off so monitors do not shut off.</span>
+        </span>
+        <input id="standbyToggle" type="checkbox" switch role="switch" checked>
+      </label>
+
+      <hr class="divider">
+
       <label class="switch-row" for="lockToggle">
         <span class="switch-text">
           <span class="switch-title">Lock Windows on sleep</span>
@@ -583,6 +593,7 @@
           <li><code>POST /api/sleep</code> - force sleep (add <code>{"lock":false}</code> to skip lock)</li>
           <li><code>POST /api/wake</code> - wake monitors immediately</li>
           <li><code>POST /api/restart</code> - restart the PC to turn back on</li>
+          <li><code>POST /api/standby-mode</code> - toggle DDC/CI Standby Mode (disables DPMS sleep)</li>
           <li><code>POST /api/toggle-autosleep</code> - flip Auto Sleep on/off</li>
         </ul>
       </div>
@@ -615,6 +626,7 @@
       var wakeNowBtn = document.getElementById('wakeNowBtn');
       var wakeBtnLabel = document.getElementById('wakeBtnLabel');
       var wakeBtnSub = document.getElementById('wakeBtnSub');
+      var standbyToggle = document.getElementById('standbyToggle');
       var lockToggle = document.getElementById('lockToggle');
       var autoSleepToggle = document.getElementById('autoSleepToggle');
       var idleReadout = document.getElementById('idleReadout');
@@ -673,10 +685,13 @@
         var sleeping = Boolean(data.sleeping);
         var locked = Boolean(data.locked);
         var lockPref = Boolean(data.lockOnRemoteSleep);
+        var standbyMode = Boolean(data.standbyMode);
         var restarting = Boolean(data.restarting);
 
         if (restarting) {
           displayStateText.textContent = 'Restarting PC...';
+        } else if (sleeping && standbyMode) {
+          displayStateText.textContent = 'Standby';
         } else if (sleeping && locked) {
           displayStateText.textContent = 'Asleep (Locked)';
         } else if (sleeping) {
@@ -689,28 +704,30 @@
 
         if (restarting) {
           sleepNowBtn.disabled = true;
-          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnLabel.textContent = standbyMode ? 'Standby Now' : 'Sleep Now';
           sleepBtnSub.textContent = 'Restarting...';
           wakeNowBtn.disabled = true;
           wakeBtnLabel.textContent = 'Restart PC';
           wakeBtnSub.textContent = 'Restarting PC...';
         } else if (sleeping) {
           sleepNowBtn.disabled = true;
-          sleepBtnLabel.textContent = 'Sleep Now';
-          sleepBtnSub.textContent = 'Already asleep';
+          sleepBtnLabel.textContent = standbyMode ? 'Standby Now' : 'Sleep Now';
+          sleepBtnSub.textContent = standbyMode ? 'Already in standby' : 'Already asleep';
           wakeNowBtn.disabled = busy;
           wakeBtnLabel.textContent = 'Restart PC';
           wakeBtnSub.textContent = 'Reboots PC to turn back on';
         } else {
           sleepNowBtn.disabled = busy;
-          sleepBtnLabel.textContent = 'Sleep Now';
-          sleepBtnSub.textContent = lockPref ? 'Locks & sleeps monitors' : 'Sleeps monitors only';
+          sleepBtnLabel.textContent = standbyMode ? 'Standby Now' : 'Sleep Now';
+          sleepBtnSub.textContent = standbyMode ? 'DDC/CI standby (DPMS disabled)' : (lockPref ? 'Locks & sleeps monitors' : 'Sleeps monitors only');
           wakeNowBtn.disabled = true;
           wakeBtnLabel.textContent = 'Restart PC';
           wakeBtnSub.textContent = 'Already awake';
         }
 
+        standbyToggle.checked = standbyMode;
         lockToggle.checked = lockPref;
+        lockToggle.disabled = standbyMode;
         autoSleepToggle.checked = Boolean(data.autoSleepEnabled);
 
         idleReadout.textContent =
@@ -816,6 +833,10 @@
       wakeNowBtn.addEventListener('click', function () {
         if (wakeNowBtn.disabled || busy) return;
         sendAction('/api/restart', {}, 'Restarting PC...', 'restart');
+      });
+
+      standbyToggle.addEventListener('change', function () {
+        sendAction('/api/standby-mode', { standbyMode: standbyToggle.checked }, standbyToggle.checked ? 'Standby Mode enabled (DPMS sleep disabled)' : 'Standard DPMS sleep enabled');
       });
 
       lockToggle.addEventListener('change', function () {

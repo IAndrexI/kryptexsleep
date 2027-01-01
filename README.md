@@ -44,8 +44,9 @@ If you prefer to perform each step manually:
 - Smart Idle and Media Detection:
   - Detects real mouse cursor displacement and physical keyboard activity.
   - Video Playback Guard: Detects active YouTube, browser video, and media player playback via Windows System Media Transport Controls (SMTC) and Core Audio session peak metering to prevent the screen from sleeping while watching videos.
-- Monitor Sleep and Wake:
-  - Uses DPMS power management to put monitors into low-power standby while GPUs continue mining at 100% capacity.
+- Monitor Sleep and Standby:
+  - Standby Mode (default on, toggleable via `POST /api/standby-mode` on the phone remote): disables DPMS sleep and uses hardware DDC/CI VCP `0xD6 = 0x02` (Standby) with a pure-black fullscreen fallback so DisplayPort monitors (such as the Sceptre Z27) enter standby instead of powering completely off.
+  - Standard DPMS Mode (when Standby Mode is toggled off): uses DPMS power management to put monitors into low-power standby while GPUs continue mining at 100% capacity.
   - Non-blocking single-shot display sleep (`DefWindowProc`) and staged lock-and-sleep transitions eliminate multi-monitor flashing and UI hangs.
   - Keyboard-Only Wake: Only a physical keypress wakes the displays from sleep (mouse bumps and clicks are ignored while sleeping, and accidental wakes without a keypress automatically re-sleep).
 - Hotkeys and Lock Integration:
