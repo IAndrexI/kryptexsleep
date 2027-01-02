@@ -633,20 +633,10 @@
             <span id="sleepBtnSub" class="hero-btn-sub">Checking...</span>
           </button>
           <button id="wakeNowBtn" class="hero-btn wake-btn" type="button" disabled>
-            <span id="wakeBtnLabel" class="hero-btn-label">Restart PC</span>
+            <span id="wakeBtnLabel" class="hero-btn-label">Wake Display</span>
             <span id="wakeBtnSub" class="hero-btn-sub">Checking...</span>
           </button>
         </div>
-
-        <hr class="divider">
-
-        <label class="switch-row" for="standbyToggle">
-          <span class="switch-text">
-            <span class="switch-title">Standby Mode (Disables DPMS Sleep)</span>
-            <span class="switch-desc">Uses DDC/CI standby (black screen fallback) instead of DPMS off so monitors do not shut off.</span>
-          </span>
-          <input id="standbyToggle" type="checkbox" switch role="switch" checked>
-        </label>
 
         <hr class="divider">
 
@@ -732,7 +722,6 @@
       var wakeNowBtn = document.getElementById('wakeNowBtn');
       var wakeBtnLabel = document.getElementById('wakeBtnLabel');
       var wakeBtnSub = document.getElementById('wakeBtnSub');
-      var standbyToggle = document.getElementById('standbyToggle');
       var lockToggle = document.getElementById('lockToggle');
       var autoSleepToggle = document.getElementById('autoSleepToggle');
       var idleReadout = document.getElementById('idleReadout');
@@ -928,42 +917,29 @@
         var sleeping = Boolean(data.sleeping);
         var locked = Boolean(data.locked);
         var lockPref = Boolean(data.lockOnRemoteSleep);
-        var standbyMode = Boolean(data.standbyMode);
-        var restarting = Boolean(data.restarting);
 
-        if (restarting) displayStateText.textContent = 'Restarting PC...';
-        else if (sleeping && standbyMode) displayStateText.textContent = 'Standby';
-        else if (sleeping && locked) displayStateText.textContent = 'Asleep (Locked)';
+        if (sleeping && locked) displayStateText.textContent = 'Asleep (Locked)';
         else if (sleeping) displayStateText.textContent = 'Asleep';
         else if (locked) displayStateText.textContent = 'Locked (Display On)';
         else displayStateText.textContent = 'Awake';
 
-        if (restarting) {
+        if (sleeping) {
           sleepNowBtn.disabled = true;
-          sleepBtnLabel.textContent = standbyMode ? 'Standby Now' : 'Sleep Now';
-          sleepBtnSub.textContent = 'Restarting...';
-          wakeNowBtn.disabled = true;
-          wakeBtnLabel.textContent = 'Restart PC';
-          wakeBtnSub.textContent = 'Restarting PC...';
-        } else if (sleeping) {
-          sleepNowBtn.disabled = true;
-          sleepBtnLabel.textContent = standbyMode ? 'Standby Now' : 'Sleep Now';
-          sleepBtnSub.textContent = standbyMode ? 'Already in standby' : 'Already asleep';
+          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnSub.textContent = 'Already asleep';
           wakeNowBtn.disabled = busy;
-          wakeBtnLabel.textContent = 'Restart PC';
-          wakeBtnSub.textContent = 'Reboots PC to turn back on';
+          wakeBtnLabel.textContent = 'Wake Display';
+          wakeBtnSub.textContent = locked ? 'Tap to wake (locked)' : 'Tap to wake monitors';
         } else {
           sleepNowBtn.disabled = busy;
-          sleepBtnLabel.textContent = standbyMode ? 'Standby Now' : 'Sleep Now';
-          sleepBtnSub.textContent = standbyMode ? 'DDC/CI standby (DPMS disabled)' : (lockPref ? 'Locks & sleeps monitors' : 'Sleeps monitors only');
+          sleepBtnLabel.textContent = 'Sleep Now';
+          sleepBtnSub.textContent = lockPref ? 'Locks & sleeps monitors' : 'Sleeps monitors only';
           wakeNowBtn.disabled = true;
-          wakeBtnLabel.textContent = 'Restart PC';
+          wakeBtnLabel.textContent = 'Wake Display';
           wakeBtnSub.textContent = 'Already awake';
         }
 
-        standbyToggle.checked = standbyMode;
         lockToggle.checked = lockPref;
-        lockToggle.disabled = standbyMode;
         autoSleepToggle.checked = Boolean(data.autoSleepEnabled);
         idleReadout.textContent = 'Idle: ' + formatDuration(data.idleSeconds) + ' / ' + (data.timeText || '--');
 
@@ -1030,15 +1006,15 @@
           });
       }
 
-      function sendAction(path, bodyObj, successMsg, expectMode) {
+      function sendAction(path, bodyObj, successMsg, expectSleeping) {
         if (busy) return;
         busy = true;
         sleepNowBtn.disabled = true;
         wakeNowBtn.disabled = true;
-        if (expectMode === true) {
+        if (expectSleeping === true) {
           sleepBtnSub.textContent = 'Sleeping...';
-        } else if (expectMode === 'restart') {
-          wakeBtnSub.textContent = 'Restarting...';
+        } else if (expectSleeping === false) {
+          wakeBtnSub.textContent = 'Waking...';
         }
         fetch(path, {
           method: 'POST',
@@ -1059,14 +1035,14 @@
             if (!data) return;
             busy = false;
             renderStatus(data);
-            if (expectMode === true && data.sleeping !== true) {
+            if (expectSleeping === true && data.sleeping !== true) {
               sleepNowBtn.disabled = false;
               sleepBtnSub.textContent = 'Tap to retry';
               setBanner('Sleep failed - tap to retry', 'error');
-            } else if (expectMode === 'restart' && data.restarting !== true) {
+            } else if (expectSleeping === false && data.sleeping !== false) {
               wakeNowBtn.disabled = false;
               wakeBtnSub.textContent = 'Tap to retry';
-              setBanner('Restart failed - tap to retry', 'error');
+              setBanner('Wake failed - tap to retry', 'error');
             } else if (successMsg) {
               setBanner(successMsg, 'success');
             }
@@ -1075,14 +1051,14 @@
             busy = false;
             connPill.className = 'pill err';
             connText.textContent = 'Reconnecting';
-            if (expectMode === true) {
+            if (expectSleeping === true) {
               sleepNowBtn.disabled = false;
               sleepBtnSub.textContent = 'Tap to retry';
               setBanner('Sleep failed - tap to retry', 'error');
-            } else if (expectMode === 'restart') {
+            } else if (expectSleeping === false) {
               wakeNowBtn.disabled = false;
               wakeBtnSub.textContent = 'Tap to retry';
-              setBanner('Restart failed - tap to retry', 'error');
+              setBanner('Wake failed - tap to retry', 'error');
             } else {
               if (currentStatus) renderStatus(currentStatus);
               setBanner('Could not reach PC', 'error');
@@ -1284,11 +1260,7 @@
 
       wakeNowBtn.addEventListener('click', function () {
         if (wakeNowBtn.disabled || busy) return;
-        sendAction('/api/restart', {}, 'Restarting PC...', 'restart');
-      });
-
-      standbyToggle.addEventListener('change', function () {
-        sendAction('/api/standby-mode', { standbyMode: standbyToggle.checked }, standbyToggle.checked ? 'Standby Mode enabled (DPMS sleep disabled)' : 'Standard DPMS sleep enabled');
+        sendAction('/api/wake', {}, 'Waking displays', false);
       });
 
       lockToggle.addEventListener('change', function () {

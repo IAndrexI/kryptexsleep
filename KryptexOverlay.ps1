@@ -94,19 +94,6 @@ public class Win32KryptexBoundV8 {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct PHYSICAL_MONITOR {
-        public IntPtr hPhysicalMonitor;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
-        public string szPhysicalMonitorDescription;
-    }
-    public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
-    [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
-    [DllImport("dxva2.dll", SetLastError = true)] public static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, out uint pdwNumberOfPhysicalMonitors);
-    [DllImport("dxva2.dll", SetLastError = true)] public static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, uint dwPhysicalMonitorArraySize, [Out] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
-    [DllImport("dxva2.dll", SetLastError = true)] public static extern bool DestroyPhysicalMonitors(uint dwPhysicalMonitorArraySize, [In] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
-    [DllImport("dxva2.dll", SetLastError = true)] public static extern bool SetVCPFeature(IntPtr hMonitor, byte bVCPCode, uint dwNewValue);
-
     [StructLayout(LayoutKind.Sequential)]
     public struct RAWINPUTDEVICE {
         public ushort usUsagePage;
@@ -402,60 +389,6 @@ public class Win32KryptexBoundV8 {
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool CloseHandle(IntPtr hObject);
-
-    public static List<RECT> EnterDdcStandby() {
-        List<RECT> fallbackRects = new List<RECT>();
-        try { SetThreadExecutionState(0x80000002); } catch {} // ES_CONTINUOUS | ES_DISPLAY_REQUIRED
-        try {
-            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT r, IntPtr d) => {
-                bool ok = false;
-                uint count = 0;
-                if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out count) && count > 0) {
-                    PHYSICAL_MONITOR[] arr = new PHYSICAL_MONITOR[count];
-                    if (GetPhysicalMonitorsFromHMONITOR(hMon, count, arr)) {
-                        try {
-                            bool allOk = true;
-                            for (int i = 0; i < count; i++) {
-                                if (!SetVCPFeature(arr[i].hPhysicalMonitor, 0xD6, 0x02)) {
-                                    allOk = false;
-                                }
-                            }
-                            ok = allOk;
-                        } finally {
-                            DestroyPhysicalMonitors(count, arr);
-                        }
-                    }
-                }
-                if (!ok) {
-                    fallbackRects.Add(r);
-                }
-                return true;
-            }, IntPtr.Zero);
-        } catch {}
-        return fallbackRects;
-    }
-
-    public static void ExitDdcStandby() {
-        try { SetThreadExecutionState(0x80000000); } catch {} // ES_CONTINUOUS
-        try {
-            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT r, IntPtr d) => {
-                uint count = 0;
-                if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out count) && count > 0) {
-                    PHYSICAL_MONITOR[] arr = new PHYSICAL_MONITOR[count];
-                    if (GetPhysicalMonitorsFromHMONITOR(hMon, count, arr)) {
-                        try {
-                            for (int i = 0; i < count; i++) {
-                                SetVCPFeature(arr[i].hPhysicalMonitor, 0xD6, 0x01);
-                            }
-                        } finally {
-                            DestroyPhysicalMonitors(count, arr);
-                        }
-                    }
-                }
-                return true;
-            }, IntPtr.Zero);
-        } catch {}
-    }
 
     public static void WakeScreen(IntPtr ourHwnd) {
         ScreenSleeping = false;
@@ -920,7 +853,7 @@ public class Win32KryptexBoundV8 {
 
                 // API Routes
                 bool isActionRoute = (path == "/api/toggle-sleep" || path == "/api/sleep" || path == "/api/wake"
-                    || path == "/api/restart" || path == "/api/standby-mode" || path == "/api/toggle-autosleep" || path == "/api/lock-pref" || path == "/api/timeout");
+                    || path == "/api/toggle-autosleep" || path == "/api/lock-pref" || path == "/api/timeout");
 
                 if (path == "/api/status" || isActionRoute) {
                     if (!isAuthed) {
@@ -946,8 +879,6 @@ public class Win32KryptexBoundV8 {
                         param = ExtractJsonBoolField(body, "lock");
                     } else if (action == "lock-pref") {
                         param = ExtractJsonBoolField(body, "lockOnRemoteSleep");
-                    } else if (action == "standby-mode") {
-                        param = ExtractJsonBoolField(body, "standbyMode");
                     } else if (action == "timeout") {
                         param = ExtractJsonStringField(body, "timeText");
                     }
@@ -1332,7 +1263,6 @@ public class Win32KryptexBoundV8 {
     $script:remotePort = 8765
     $script:remoteToken = ""
     $script:lockOnRemoteSleep = $true
-    $script:standbyMode = $true
 
     if (Test-Path $script:configPath) {
         try {
@@ -1344,7 +1274,6 @@ public class Win32KryptexBoundV8 {
             if ($cfg.PSObject.Properties['remotePort'] -and [int]$cfg.remotePort -gt 0) { $script:remotePort = [int]$cfg.remotePort }
             if ($cfg.PSObject.Properties['remoteToken'] -and $cfg.remoteToken) { $script:remoteToken = [string]$cfg.remoteToken }
             if ($cfg.PSObject.Properties['lockOnRemoteSleep']) { $script:lockOnRemoteSleep = [bool]$cfg.lockOnRemoteSleep }
-            if ($cfg.PSObject.Properties['standbyMode']) { $script:standbyMode = [bool]$cfg.standbyMode }
         } catch {}
     }
 
@@ -1358,7 +1287,6 @@ public class Win32KryptexBoundV8 {
                 remotePort = $script:remotePort
                 remoteToken = $script:remoteToken
                 lockOnRemoteSleep = $script:lockOnRemoteSleep
-                standbyMode = $script:standbyMode
             } | ConvertTo-Json | Set-Content -Path $script:configPath -Force
         } catch {}
     }
@@ -1588,40 +1516,6 @@ public class Win32KryptexBoundV8 {
 
     # ---- Non-blocking, deduplicated sleep/wake state machine ----
     $script:isSessionLocked = $false
-    $script:restartPending = $false
-    $script:inStandbyMode = $false
-    $script:blackOverlayWindows = New-Object System.Collections.ArrayList
-
-    function Show-BlackStandbyFallback {
-        param($rects)
-        Close-BlackStandbyFallback
-        foreach ($r in $rects) {
-            try {
-                $w = New-Object System.Windows.Window
-                $w.WindowStyle = [System.Windows.WindowStyle]::None
-                $w.ResizeMode = [System.Windows.ResizeMode]::NoResize
-                $w.Background = [System.Windows.Media.Brushes]::Black
-                $w.Topmost = $true
-                $w.ShowInTaskbar = $false
-                $w.Cursor = [System.Windows.Input.Cursors]::None
-                $w.Left = 0
-                $w.Top = 0
-                $w.Width = 100
-                $w.Height = 100
-                $w.Show()
-                $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($w)).EnsureHandle()
-                [Win32KryptexBoundV8]::SetWindowPos($hwnd, [IntPtr](-1), $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), 0x0040) | Out-Null
-                [void]$script:blackOverlayWindows.Add($w)
-            } catch {}
-        }
-    }
-
-    function Close-BlackStandbyFallback {
-        foreach ($w in @($script:blackOverlayWindows)) {
-            try { $w.Close() } catch {}
-        }
-        $script:blackOverlayWindows.Clear()
-    }
     $script:ignoreSessionLockUntilMs = 0
     $script:reSleepCount = 0
     $script:lastReSleepMs = 0
@@ -1643,14 +1537,6 @@ public class Win32KryptexBoundV8 {
         } elseif ($script:sleepStage -eq 2) {
             $script:sleepStage = 0
             [Win32KryptexBoundV8]::TurnScreenOff($script:ourHwnd)
-        } elseif ($script:sleepStage -eq 3) {
-            $script:sleepStage = 0
-            $fallbackRects = [Win32KryptexBoundV8]::EnterDdcStandby()
-            $fbCount = if ($fallbackRects) { $fallbackRects.Count } else { 0 }
-            Write-Log "DDC/CI Standby active (fallback black-screen monitors: $fbCount)."
-            if ($fbCount -gt 0) {
-                Show-BlackStandbyFallback $fallbackRects
-            }
         }
     })
 
@@ -1679,11 +1565,6 @@ public class Win32KryptexBoundV8 {
         $script:reSleepTimer.Stop()
         $script:sleepStage = 0
         Write-Log "$reason. Resuming display."
-        if ($script:inStandbyMode) {
-            $script:inStandbyMode = $false
-            Close-BlackStandbyFallback
-            [Win32KryptexBoundV8]::ExitDdcStandby()
-        }
         $script:isScreenOff = $false
         [Win32KryptexBoundV8]::ForceSleepMode = $false
         [Win32KryptexBoundV8]::NotifyDisplayResuming()
@@ -1698,23 +1579,7 @@ public class Win32KryptexBoundV8 {
         $script:reSleepTimer.Stop()
         try { [Win32KryptexBoundV8]::ShowWindow($script:ourHwnd, 0) | Out-Null } catch {}
 
-        if ($script:standbyMode) {
-            Write-Log "$reason. Entering DDC/CI Standby mode (DPMS sleep disabled)."
-            $script:inStandbyMode = $true
-            $script:isScreenOff = $true
-            [Win32KryptexBoundV8]::ScreenSleeping = $true
-            [Win32KryptexBoundV8]::ForceSleepMode = $isForce
-            $script:reSleepCount = 0
-            [Win32KryptexBoundV8]::BeginSleepInputGuard(600)
-            Enter-MaxPerformanceAsync
-            $script:sleepStage = 3
-            $script:sleepStepTimer.Interval = [TimeSpan]::FromMilliseconds([Math]::Max(50, $initialDelayMs))
-            $script:sleepStepTimer.Start()
-            return
-        }
-
         Write-Log "$reason. Entering sleep mode (Lock=$lockWorkstation)."
-        $script:inStandbyMode = $false
         $script:isScreenOff = $true
         [Win32KryptexBoundV8]::ScreenSleeping = $true
         [Win32KryptexBoundV8]::ForceSleepMode = $isForce
@@ -1799,7 +1664,7 @@ public class Win32KryptexBoundV8 {
                             Update-RemoteStatusSnapshot
                         }
                     }
-                } elseif ($dispState -eq 1 -and $script:isScreenOff -and (-not $script:isSessionLocked) -and (-not $script:inStandbyMode)) {
+                } elseif ($dispState -eq 1 -and $script:isScreenOff -and (-not $script:isSessionLocked)) {
                     if ((($nowMs - [Win32KryptexBoundV8]::LastTurnOffMs) -gt 1500) -and (($nowMs - [Win32KryptexBoundV8]::LastKeyPressMs) -gt 1500)) {
                         if (($nowMs - $script:lastReSleepMs) -gt 2000) {
                             $script:reSleepTimer.Stop()
@@ -1812,8 +1677,6 @@ public class Win32KryptexBoundV8 {
     })
 
     $script:window.Add_Closed({
-        try { Close-BlackStandbyFallback } catch {}
-        if ($script:inStandbyMode) { try { [Win32KryptexBoundV8]::ExitDdcStandby() } catch {} }
         try { [Win32KryptexBoundV8]::StopRemoteServer() } catch {}
         try { Exit-MaxPerformanceAsync } catch {}
         try { [Microsoft.Win32.SystemEvents]::remove_SessionSwitch($script:sessionSwitchHandler) } catch {}
@@ -1866,8 +1729,6 @@ public class Win32KryptexBoundV8 {
                 minerRunning = $minerRunning
                 displayState = [int][Win32KryptexBoundV8]::CurrentDisplayState
                 lockOnRemoteSleep = [bool]$script:lockOnRemoteSleep
-                standbyMode = [bool]$script:standbyMode
-                restarting = [bool]$script:restartPending
             }
             [Win32KryptexBoundV8]::RemoteStatusJson = ($obj | ConvertTo-Json -Compress)
         } catch {}
@@ -1944,9 +1805,8 @@ public class Win32KryptexBoundV8 {
                             if ($cmd.Param -eq 'true') { $useLock = $true }
                             elseif ($cmd.Param -eq 'false') { $useLock = $false }
                             if ($script:isScreenOff) {
-                                $wasStandby = $script:inStandbyMode
                                 & $script:resumeFromSleep "Phone remote [Toggle -> Wake]"
-                                if (-not $wasStandby) { [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd) }
+                                [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
                             } else {
                                 & $script:requestSleep "Phone remote [Toggle -> Sleep]" $useLock $true 150
                             }
@@ -1961,28 +1821,8 @@ public class Win32KryptexBoundV8 {
                         }
                         'wake' {
                             if ($script:isScreenOff -or ([Win32KryptexBoundV8]::CurrentDisplayState -ne 1)) {
-                                $wasStandby = $script:inStandbyMode
                                 & $script:resumeFromSleep "Phone remote [Wake Display]"
-                                if (-not $wasStandby) { [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd) }
-                            }
-                        }
-                        'standby-mode' {
-                            if ($cmd.Param -eq 'true') { $script:standbyMode = $true }
-                            elseif ($cmd.Param -eq 'false') { $script:standbyMode = $false }
-                            else { $script:standbyMode = -not $script:standbyMode }
-                            Save-Config
-                            Write-Log "Phone remote set standbyMode=$($script:standbyMode)."
-                        }
-                        'restart' {
-                            if (-not $script:restartPending) {
-                                $script:restartPending = $true
-                                Write-Log "Phone remote [Restart PC]. Initiating Windows restart in 3s."
-                                try {
-                                    Start-Process -FilePath "shutdown.exe" -ArgumentList "/r","/t","3","/c","Kryptex Sleep phone remote restart" -WindowStyle Hidden
-                                } catch {
-                                    $script:restartPending = $false
-                                    Write-Log "Phone remote [Restart PC] failed: $($_.Exception.Message)"
-                                }
+                                [Win32KryptexBoundV8]::WakeScreen($script:ourHwnd)
                             }
                         }
                         'toggle-autosleep' {

@@ -277,8 +277,6 @@ const PROTECTED_API_ROUTES = new Map([
   ['/api/toggle-sleep', 'POST'],
   ['/api/sleep', 'POST'],
   ['/api/wake', 'POST'],
-  ['/api/restart', 'POST'],
-  ['/api/standby-mode', 'POST'],
   ['/api/toggle-autosleep', 'POST'],
   ['/api/lock-pref', 'POST'],
   ['/api/timeout', 'POST'],

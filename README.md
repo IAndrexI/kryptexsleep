@@ -44,9 +44,8 @@ If you prefer to perform each step manually:
 - Smart Idle and Media Detection:
   - Detects real mouse cursor displacement and physical keyboard activity.
   - Video Playback Guard: Detects active YouTube, browser video, and media player playback via Windows System Media Transport Controls (SMTC) and Core Audio session peak metering to prevent the screen from sleeping while watching videos.
-- Monitor Sleep and Standby:
-  - Standby Mode (default on, toggleable via `POST /api/standby-mode` on the phone remote): disables DPMS sleep and uses hardware DDC/CI VCP `0xD6 = 0x02` (Standby) with a pure-black fullscreen fallback so DisplayPort monitors (such as the Sceptre Z27) enter standby instead of powering completely off.
-  - Standard DPMS Mode (when Standby Mode is toggled off): uses DPMS power management to put monitors into low-power standby while GPUs continue mining at 100% capacity.
+- Monitor Sleep and Wake:
+  - Uses DPMS power management to put monitors into low-power standby while GPUs continue mining at 100% capacity.
   - Non-blocking single-shot display sleep (`DefWindowProc`) and staged lock-and-sleep transitions eliminate multi-monitor flashing and UI hangs.
   - Keyboard-Only Wake: Only a physical keypress wakes the displays from sleep (mouse bumps and clicks are ignored while sleeping, and accidental wakes without a keypress automatically re-sleep).
 - Hotkeys and Lock Integration:
@@ -57,7 +56,7 @@ If you prefer to perform each step manually:
 - Phone Remote Control (Permanent HTTPS with Biometric Passkey Verification):
   - Includes a built-in loopback HTTP server on port `8765` paired with a Node.js WebAuthn Passkey gateway (`phone-gateway/server.mjs`) on `127.0.0.1:8766` exposed over a dedicated Cloudflare Tunnel (`https://sleep.protutech.vip`).
   - Requires phone biometric verification (fingerprint or face unlock via WebAuthn Passkey, `userVerification: "required"`) before displaying status or allowing any sleep/wake control. Sessions automatically lock and clear when refreshing the page, switching tabs or apps, losing window focus, or after 5 minutes of inactivity.
-  - Dedicated 1-button `Sleep Now` and `Restart PC` (`POST /api/restart`) controls with single-press disable locking: while awake, `Restart PC` is disabled; while asleep, `Sleep Now` is disabled. Each tapped button stays disabled until the opposite state is confirmed and re-enables with a retry prompt only on error or state mismatch.
+  - Dedicated 1-button `Sleep Now` and `Wake Display` controls with single-press disable locking: while awake, `Wake Display` is disabled; while asleep, `Sleep Now` is disabled. Each tapped button stays disabled until the opposite state is confirmed and re-enables with a retry prompt only on error or state mismatch.
   - Uses `WM_POWERBROADCAST` display-state synchronization so the phone UI accurately reports asleep/awake status even after an overlay restart.
   - To register your phone once, open `https://sleep.protutech.vip/?setup=<remoteToken>` (token is stored locally in `config.json`) and tap **Register Phone (Fingerprint / Face)**.
   - After pairing, open `https://sleep.protutech.vip` and tap **Add to Home Screen** for an app icon.

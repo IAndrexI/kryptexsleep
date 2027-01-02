@@ -5,9 +5,7 @@ All notable changes to Kryptex Screen Auto-Sleep Companion are documented in thi
 ## 2026-12-28
 
 ### Biometric Phone Remote and Dedicated 1-Button Sleep/Wake
-- Added toggleable **Standby Mode (DDC/CI)** (`standbyMode`, persisted in `config.json`, default `true`, `POST /api/standby-mode`) which disables DPMS sleep and puts monitors into hardware DDC/CI Standby (`VCP 0xD6 = 0x02`) with a pure-black fullscreen fallback for any monitor where DDC/CI fails, preventing DisplayPort monitors (like the Sceptre Z27) from powering completely off.
-- Replaced the phone remote `Wake Display` button with `Restart PC` (`POST /api/restart`) so tapping it while asleep triggers a clean Windows restart (`shutdown.exe /r /t 3`) with single-press disable locking.
-- Added dedicated `Sleep Now` (`POST /api/sleep`) and `Restart PC` (`POST /api/restart`) controls in both `phone-gateway/public/app.html` and `phone-ui.html`.
+- Added dedicated `Sleep Now` (`POST /api/sleep`) and `Wake Display` (`POST /api/wake`) controls in both `phone-gateway/public/app.html` and `phone-ui.html`.
 - Enforced single-press disable locking: the tapped action stays disabled until the opposite state is verified, preventing duplicate requests and accidental double-taps; failed or mismatched calls re-enable the button with a retry prompt.
 - Improved `WakeScreen` in `KryptexOverlay.ps1` using `SendInput` paired with `DefWindowProc(SC_MONITORPOWER, -1)`, a background 1.5-second `PowerSetRequest(PowerRequestDisplayRequired)` hold, and `SetThreadExecutionState` pulse.
 - Added `WM_POWERBROADCAST` display-state synchronization (`displayState: 0`) so phone status accurately reflects sleeping monitors even after restarting the overlay.
